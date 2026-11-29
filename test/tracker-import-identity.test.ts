@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -29,6 +29,32 @@ const delivery: GhIssue = {
 const options = parseImportOptions({ state: "all", includePrs: true, atomic: true, gate: true });
 const source = { resolveToken: () => undefined, fetchIssues: async () => [delivery], fetchIssueTimeline: async () => [] };
 
+/** Read every supplied durable tracker file before the operation under test. */
+function readFiles(pmRoot: string, paths: readonly string[]): ReadonlyMap<string, Buffer> {
+  return new Map(paths.map(path => [path, readFileSync(join(pmRoot, path))]));
+}
+
+/** Require the same bytes even if a writer bypasses history or Git normalizes the file. */
+function assertFilesUnchanged(pmRoot: string, before: ReadonlyMap<string, Buffer>, operation: string): void {
+  for (const [path, bytes] of before) {
+    assert.ok(readFileSync(join(pmRoot, path)).equals(bytes), `${operation} changed ${path}`);
+  }
+}
+
+/** Check preservation at each refusal so a later attempt cannot hide an earlier write. */
+async function assertRefusalsPreserveFiles(
+  pmRoot: string,
+  before: ReadonlyMap<string, Buffer>,
+  attempt: (dryRun: boolean) => Promise<unknown>,
+): Promise<void> {
+  for (const dryRun of [true, false]) {
+    await assert.rejects(() => attempt(dryRun), {
+      code: "github_import_owner_conflict", expected: key,
+    });
+    assertFilesUnchanged(pmRoot, before, dryRun ? "Rejected preview" : "Rejected apply");
+  }
+}
+
 test("the complete tracker has unique owners and retains both PR 192 delivery references", async () => {
   const snapshot = await readGithubOwnershipSnapshot(join(root, ".agents/pm"), [repo]);
   for (const item of snapshot.items) githubOwnedIdentityKeys(item, snapshot);
@@ -48,10 +74,10 @@ test("gated planning and replay preserve both records and their complete histori
   const cwd = mkdtempSync(join(tmpdir(), "brief-delivery-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const pmRoot = join(cwd, ".agents/pm");
-  const paths = [".gitignore", ".agents/pm/settings.json", ".agents/pm/schema"];
-  for (const [folder, id] of records) {
-    paths.push(`.agents/pm/${folder}/${id}.toon`, `.agents/pm/history/${id}.jsonl`);
-  }
+  const recordPaths = records.flatMap(([folder, id]) => [`${folder}/${id}.toon`, `history/${id}.jsonl`]);
+  const paths = [".gitignore", ".agents/pm/settings.json", ".agents/pm/schema",
+    ...recordPaths.map(path => `.agents/pm/${path}`)];
+  const before = readFiles(join(root, ".agents/pm"), recordPaths);
   for (const path of paths) cpSync(join(root, path), join(cwd, path), { recursive: true });
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -64,7 +90,10 @@ test("gated planning and replay preserve both records and their complete histori
   assert.ok("wouldImport" in plan && "gate" in plan);
   assert.equal(plan.gate?.idempotency?.new_entries, 1);
   assert.deepEqual([plan.wouldImport, plan.wouldUpdate], [1, 0]);
+  assertFilesUnchanged(pmRoot, before, "First preview");
+  assert.equal(git("status", "--porcelain"), "");
   assert.deepEqual(await preview(), plan);
+  assertFilesUnchanged(pmRoot, before, "Repeat preview");
   assert.equal(git("status", "--porcelain"), "");
 
   const imported = await runImport(repo, pmRoot, options, source);
@@ -75,23 +104,23 @@ test("gated planning and replay preserve both records and their complete histori
   assert.equal(owners.length, 1);
   const mirror = owners[0];
   assert.equal(snapshot.byId.get(mirror)?.author, "pm-github");
-  const added = [`.agents/pm/history/${mirror}.jsonl`, `.agents/pm/issues/${mirror}.toon`];
+  const mirrorPaths = [`history/${mirror}.jsonl`, `issues/${mirror}.toon`];
+  const added = mirrorPaths.map(path => `.agents/pm/${path}`);
+  assertFilesUnchanged(pmRoot, before, "First apply");
+  assert.equal(git("diff", "HEAD", "--name-only"), "");
   assert.deepEqual(git("ls-files", "--others", "--exclude-standard").split("\n").sort(), added);
+  const beforeReplay = readFiles(pmRoot, [...recordPaths, ...mirrorPaths]);
   git("add", "--", ...added);
 
   const replay = await runImport(repo, pmRoot, options, source);
   assert.ok("imported" in replay && "gate" in replay);
   assert.deepEqual([replay.gate?.verdict, replay.imported, replay.updated], ["pass", 0, 0]);
+  assertFilesUnchanged(pmRoot, beforeReplay, "Replay");
   assert.equal(git("diff", "--name-only"), "");
   assert.equal(git("ls-files", "--others", "--exclude-standard"), "");
-  for (const [folder, id] of records) {
-    for (const path of [`${folder}/${id}.toon`, `history/${id}.jsonl`]) {
-      assert.deepEqual(readFileSync(join(pmRoot, path)), readFileSync(join(root, ".agents/pm", path)), path);
-    }
-  }
 });
 
-test("two explicit owners without reference tags refuse gated planning before any write", async t => {
+test("two explicit owners without reference tags refuse gated preview and apply before any write", async t => {
   const cwd = mkdtempSync(join(tmpdir(), "brief-duplicate-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const pmRoot = join(cwd, ".agents/pm");
@@ -104,13 +133,35 @@ test("two explicit owners without reference tags refuse gated planning before an
     const { item } = await client.create({ type: "Task", title, ...fields });
     owners.push(item.id);
   }
-  const before = owners.map(id => readFileSync(join(pmRoot, "history", id + ".jsonl")));
-  for (const dryRun of [true, false]) {
-    await assert.rejects(runImport(repo, pmRoot, { ...options, dryRun }, source), {
-      code: "github_import_owner_conflict", expected: key,
-    });
-  }
+  const paths = owners.flatMap(id => [`tasks/${id}.toon`, `history/${id}.jsonl`]);
+  const before = readFiles(pmRoot, paths);
+  await assertRefusalsPreserveFiles(pmRoot, before, dryRun =>
+    runImport(repo, pmRoot, { ...options, dryRun }, source));
   const snapshot = await readGithubOwnershipSnapshot(pmRoot, [repo]);
   assert.deepEqual([...snapshot.byId.keys()].sort(), owners.slice().sort());
-  assert.deepEqual(owners.map(id => readFileSync(join(pmRoot, "history", id + ".jsonl"))), before);
+});
+
+test("preservation checks catch item-only and history-only writes at either refusal", async t => {
+  const pmRoot = mkdtempSync(join(tmpdir(), "brief-refusal-preservation-"));
+  t.after(() => rmSync(pmRoot, { recursive: true, force: true }));
+  const [folder, id] = records[0];
+  const paths = [`${folder}/${id}.toon`, `history/${id}.jsonl`];
+  for (const directory of [folder, "history"]) mkdirSync(join(pmRoot, directory));
+  for (const path of paths) cpSync(join(root, ".agents/pm", path), join(pmRoot, path));
+  const before = readFiles(pmRoot, paths);
+  for (const [path, bytes] of before) {
+    const changed = Buffer.concat([bytes, Buffer.from("\n")]);
+    for (const affectedPreview of [true, false]) {
+      const phase = affectedPreview ? "preview" : "apply";
+      const attempts: boolean[] = [];
+      await assert.rejects(assertRefusalsPreserveFiles(pmRoot, before, async dryRun => {
+        attempts.push(dryRun);
+        // A second attempt could restore an earlier write. A final-only check would miss it.
+        writeFileSync(join(pmRoot, path), dryRun === affectedPreview ? changed : bytes);
+        throw Object.assign(new Error("Fixture conflict"), { code: "github_import_owner_conflict", expected: key });
+      }), { name: "AssertionError", message: `Rejected ${phase} changed ${path}` });
+      assert.deepEqual(attempts, affectedPreview ? [true] : [true, false]);
+      writeFileSync(join(pmRoot, path), bytes);
+    }
+  }
 });
