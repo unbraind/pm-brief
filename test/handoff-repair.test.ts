@@ -32,11 +32,20 @@ function renewal(repair: HandoffRepair): HandoffRenewal {
 function refuses(code: string) { return (error: unknown) => { assert.ok(error instanceof HandoffError); assert.equal(error.code, code); assert.ok(error.remedy.length > 15); return true; }; }
 /** Vary JSON transport framing independently of embedded user text. */
 function transport(value: unknown, seed: number): unknown { return JSON.parse(JSON.stringify(value, null, seed % 2 ? 2 : undefined).replace(/\n/g, seed % 3 ? "\r\n" : "\n")) as unknown; }
+type ModelSources = readonly [dep: string, first: string, other: string];
+
 /** Initialize a packet with two independent source groups and all supported obligation kinds. */
-async function fixture(native = client, settings = options) {
+async function fixture(native = client, settings = options, seedSources?: (ids: ModelSources) => Promise<void>) {
   const dep = (await native.create({ type: "Task", title: "Public dependency" })).item.id;
   const first = (await native.create({ type: "Task", title: "Affected obligation", blockedBy: dep })).item.id;
   const other = (await native.create({ type: "Task", title: "Unchanged obligation" })).item.id;
+  const ids = [dep, first, other] as const;
+  await seedSources?.(ids);
+  return { dep, first, other, ...await modelPacket(native, settings, ids) };
+}
+
+/** Acknowledge a new packet over existing sources and verify its native contract and receipt. */
+async function modelPacket(native: PmClient, settings: HandoffOptions, [, first, other]: ModelSources) {
   const contract: HandoffContract = { focus: [first, other], questions: [{ id: "q", text: "  Which public scope?\r\n  " }], assumptions: [{ id: "a", text: "The gate remains unresolved" }], requiredEvidence: [{ id: "doc", item: first, kind: "docs", ref: "docs/proof.md" }, { id: "file", item: first, kind: "files", ref: "source.ts" }, { id: "test", item: first, kind: "tests", ref: "node --version" }] };
   const packet = await createHandoff(parseHandoffContract(transport(contract, 1)), { ...settings, author: "sender" });
   const { protocol, sender, createdAt, items, ...roundTripped } = packet.contract;
@@ -46,7 +55,7 @@ async function fixture(native = client, settings = options) {
   const acknowledgment = JSON.parse(stored.comments![0].text.slice("pm-brief.ack/v1 ".length)) as { response: unknown };
   assert.deepEqual(acknowledgment.response, answers(packet));
   assert.deepEqual(JSON.parse(String(stored.body)), { document: packet.contract, digest: packet.digest });
-  return { dep, first, other, packet, contract };
+  return { packet, contract };
 }
 
 /** Canonical protocol JSON for deliberately authored native peer receipts, without source normalization. */
@@ -102,27 +111,80 @@ test("one changed dependency in 50 source rows yields one group and preserves 24
   await assert.rejects(renewHandoff(packet.id, saved, options), refuses("stale"));
 });
 
-test("seeded model: 500 random sequences round-trip contracts, acknowledgments and renewals through SDK state", { timeout: testTime(900000) }, async t => {
-  const modelRoot = join(workspace, "model");
+/** Bound native history per packet, carrying only state that can make a generated operation a no-op. */
+async function modelEpoch(start: number, previous?: { sourceIds: ModelSources; baseline: ReadonlyMap<string, ListedItem> }) {
+  const modelRoot = join(workspace, `model-${start}`);
   const client = new PmClient({ pmRoot: modelRoot, author: "fixture", noExtensions: true });
   await client.init("model", { defaults: true, agentGuidance: "skip", mergeFence: false });
   const options: HandoffOptions = { pmRoot: modelRoot, client, author: "receiver", tokenBudget: 64000 };
-  const { dep, first, other, packet } = await fixture(client, options);
-  const sourceIds = [dep, first, other];
-  let randomState = 0x5eed2025;
-  const random = () => { randomState ^= randomState << 13; randomState ^= randomState >>> 17; randomState ^= randomState << 5; return randomState >>> 0; };
+  const { dep, first, other, packet } = await fixture(client, options, async ids => {
+    if (!previous) return;
+    for (const [index, id] of ids.entries()) {
+      const row = previous.baseline.get(previous.sourceIds[index])!;
+      // Only the fixed body and related_to inputs can repeat. Remap generated fixture IDs,
+      // but never carry the growing comments, evidence links, notes, or renewal receipts.
+      const related = row.dependencies?.filter(edge => edge.kind === "related" || edge.kind === "related_to").map(edge => {
+        const target = ids[previous.sourceIds.indexOf(edge.id)];
+        assert.ok(target, "related_to edge must target a model source");
+        return `id=${target},kind=related_to`;
+      });
+      const body = typeof row.body === "string" && row.body ? row.body : undefined;
+      if (body || related?.length) await client.update(id, { body, dep: related });
+    }
+  });
+  const sourceIds: ModelSources = [dep, first, other];
   /** Read full native state instead of duplicating the SDK's whitespace, relationship or field normalization. */
-  const sourceState = async () => new Map((await client.listAllComplete({ includeBody: true })).items.filter(row => sourceIds.includes(row.id)).map(row => [row.id, row]));
-  let baseline = await sourceState();
+  const sourceState = async () => {
+    const rows = (await client.listAllComplete({ includeBody: true })).items.filter(row => sourceIds.includes(row.id));
+    assert.equal(rows.length, sourceIds.length);
+    return new Map(rows.map(row => [row.id, row]));
+  };
   const old: HandoffRenewal[] = [];
   const validTargets = new Map<string, string>();
-  let expectedReceiptCount = 1;
-  let replayed = 0; let roundTrips = 0; let generated = 0;
-  for (let sequence = 0; sequence < testDepth(500); sequence++) {
+  // Give later epochs a real older input from this packet so their first random
+  // sequence can still replay a same-packet renewal. This is setup, not a random step.
+  if (previous) {
+    await client.comments(dep, { add: "Epoch setup revision", author: "fixture" });
+    const input = renewal(await inspectHandoffRepair(packet.id, options));
+    await renewHandoff(packet.id, input, options);
+    old.push(input);
+    for (const group of input.groups) validTargets.set(group.id, group.target);
+  }
+  return { modelRoot, client, options, packet, sourceIds, sourceState, baseline: await sourceState(),
+    old, validTargets, expectedReceiptCount: 1 + old.length };
+}
+
+test("seeded model: 500 random sequences round-trip contracts, acknowledgments and renewals through SDK state", { timeout: testTime(900000) }, async t => {
+  const epochLimit = 25;
+  const operations = ["bodyAndDescription", "titlePriorityTags", "comments", "docs", "files", "tests", "relatedTo", "statusAndNote", "olderBody"] as const;
+  const operationCounts = operations.map(() => 0);
+  const freshCounts = operations.map(() => 0);
+  const agedCounts = operations.map(() => 0);
+  let randomState = 0x5eed2025;
+  const random = () => { randomState ^= randomState << 13; randomState ^= randomState >>> 17; randomState ^= randomState << 5; return randomState >>> 0; };
+  let epoch: Awaited<ReturnType<typeof modelEpoch>> | undefined;
+  let replayed = 0; let roundTrips = 0;
+  const sequences = testDepth(500);
+  for (let sequence = 0; sequence < sequences; sequence++) {
+    if (!epoch || sequence % epochLimit === 0) {
+      const previous = epoch;
+      epoch = await modelEpoch(sequence, previous);
+      if (previous) await rm(previous.modelRoot, { recursive: true, force: true });
+    }
+    const { client, options, packet, sourceState, baseline, old, validTargets, sourceIds } = epoch;
+    const [dep, first, other] = sourceIds;
     const target = sourceIds[random() % sourceIds.length];
+    const operation = random() % operations.length;
     const text = `  public sequence ${sequence}  \r\nsecond line  `;
+    const where = `seed 0x5eed2025 sequence ${sequence}`;
+    operationCounts[operation]++;
+    if (old.length >= 5) agedCounts[operation]++;
+    // Inspect the same first-of-kind mutation against a packet that has only
+    // its initial acknowledgment, even if the main packet is already aged.
+    const fresh = freshCounts[operation] === 0 && old.length > 0
+      ? (await modelPacket(client, options, sourceIds)).packet : undefined;
     // Native fields touched by handoff storage, plus every observed source field family and relationships.
-    switch (random() % 9) {
+    switch (operation) {
       case 0: await client.update(target, { body: text, description: text }); break;
       case 1: await client.update(target, { title: text, priority: String(random() % 4 + 1), tags: `public,case-${sequence}` }); break;
       case 2: await client.comments(target, { add: text, author: "fixture", ifAbsent: true }); break;
@@ -136,8 +198,14 @@ test("seeded model: 500 random sequences round-trip contracts, acknowledgments a
     const current = await sourceState();
     const expected = [first, other].filter(id => (id === first ? [first, dep] : [other]).some(source => !isDeepStrictEqual(baseline.get(source), current.get(source))));
     const repair = await inspectHandoffRepair(packet.id, options);
-    assert.deepEqual(repair.groups.map(row => row.id).sort(), expected.sort(), `seed 0x5eed2025 sequence ${sequence}`);
-    assert.equal(repair.validAcknowledgments, 2 - expected.length);
+    assert.deepEqual(repair.groups.map(row => row.id).sort(), expected.sort(), where);
+    assert.equal(repair.validAcknowledgments, 2 - expected.length, where);
+    if (fresh) {
+      const freshRepair = await inspectHandoffRepair(fresh.id, options);
+      assert.deepEqual(freshRepair.groups.map(row => row.id).sort(), expected, `${where} (fresh packet)`);
+      assert.equal(freshRepair.validAcknowledgments, 2 - expected.length, `${where} (fresh packet)`);
+    }
+    if (fresh || !old.length) freshCounts[operation]++;
     // Every sequence replays an older imported input once any renewal exists.
     if (old.length) {
       const input = parseHandoffRenewal(transport(old[random() % old.length], random()));
@@ -149,13 +217,13 @@ test("seeded model: 500 random sequences round-trip contracts, acknowledgments a
     if (repair.groups.length) {
       const expectedInput = renewal(repair);
       const input = parseHandoffRenewal(transport(expectedInput, random()));
-      assert.deepEqual(input, expectedInput);
+      assert.deepEqual(input, expectedInput, where);
       const result = await renewHandoff(packet.id, input, options);
-      assert.equal(result.groups.length, 0); assert.equal(result.validAcknowledgments, 2);
-      old.push(input); expectedReceiptCount++;
+      assert.equal(result.groups.length, 0, where); assert.equal(result.validAcknowledgments, 2, where);
+      old.push(input); epoch.expectedReceiptCount++;
       for (const group of input.groups) validTargets.set(group.id, group.target);
       const stored = (await client.listAllComplete({ includeBody: true })).items.find(row => row.id === packet.id)!;
-      assert.equal(stored.comments?.length, expectedReceiptCount);
+      assert.equal(stored.comments?.length, epoch.expectedReceiptCount, where);
       const persisted = JSON.parse(stored.comments!.at(-1)!.text.slice("pm-brief.renew/v1 ".length)) as { groups: unknown[]; receiver: string; digest: string };
       assert.equal(persisted.receiver, "receiver"); assert.equal(persisted.digest, packet.digest);
       assert.deepEqual(parseHandoffRenewal(persisted), expectedInput);
@@ -163,18 +231,25 @@ test("seeded model: 500 random sequences round-trip contracts, acknowledgments a
         const row = value as Record<string, unknown>;
         return { id: row.id, target: row.target, questions: row.questions, assumptions: row.assumptions, evidence: row.evidence };
       }), expectedInput.groups);
-      assert.deepEqual(await sourceState(), current);
+      assert.deepEqual(await sourceState(), current, where);
       assert.deepEqual(JSON.parse(String(stored.body)), { document: packet.contract, digest: packet.digest });
       assert.equal(stored.type, "Decision"); assert.ok(stored.tags.includes("pm-brief-handoff")); assert.equal(stored.author, "sender");
       roundTrips++;
     }
     // Acknowledgment import replay is a native atomic no-op and never resets renewed state.
-    await acknowledgeInitialReplay(packet, expectedReceiptCount, options);
-    baseline = current; generated++;
+    await acknowledgeInitialReplay(packet, epoch.expectedReceiptCount, options);
+    epoch.baseline = current;
   }
-  assert.ok(generated > 0);
-  assert.ok(replayed >= generated - 1); assert.ok(roundTrips >= Math.ceil(generated * 0.8));
-  t.diagnostic(JSON.stringify({ seed: "0x5eed2025", sequences: testDepth(500), olderInputReplays: replayed, changedRevisionRoundTrips: roundTrips, nativeNoOpSequences: generated - roundTrips }));
+  assert.ok(sequences > 0);
+  assert.equal(replayed, sequences - 1); assert.ok(roundTrips >= Math.ceil(sequences * 0.8));
+  for (const [index, operation] of operations.entries()) {
+    assert.ok(freshCounts[index] > 0, `seed 0x5eed2025: missing fresh packet coverage for ${operation}`);
+    assert.ok(agedCounts[index] > 0, `seed 0x5eed2025: missing aged packet coverage for ${operation}`);
+  }
+  const counts = (values: number[]) => Object.fromEntries(operations.map((operation, index) => [operation, values[index]]));
+  t.diagnostic(JSON.stringify({ seed: "0x5eed2025", sequences, operations: counts(operationCounts),
+    fresh: counts(freshCounts), aged: counts(agedCounts), olderInputReplays: replayed,
+    initialAcknowledgmentReplays: sequences, changedRevisionRoundTrips: roundTrips, nativeNoOpSequences: sequences - roundTrips }));
 });
 
 /** Replay the original input through native ifAbsent without bypassing old-revision refusal. */

@@ -17,6 +17,53 @@ acknowledged source state, using structural equality without a second normalizer
 Stored native contract and receipt fields are read back through the SDK and
 compared to the input model. Native no-op operations must preserve validity.
 
+The model rotates the native tracker every 25 sequences, carrying the RNG
+state and only bounded body and relationship values that can affect repeat
+operations. Source histories, evidence links and receipts start over. A real
+setup renewal in each later epoch keeps the older-input replay on the same
+packet at the boundary. The first occurrence of each operation also checks a
+packet with only its initial acknowledgment. The model requires every operation
+to occur with at least five prior renewals as well.
+
+The complete 500-sequence runs produced the same operation counts, 499
+same-packet renewal replays, 500 initial-acknowledgment replays, 452 randomized
+renewal round trips and 48 native no-ops. Setup renewals are not included in the
+randomized counts.
+
+| Operation | Baseline | Bounded | Fresh packets | Aged packets |
+| --- | ---: | ---: | ---: | ---: |
+| Body and description | 66 | 66 | 1 | 57 |
+| Title, priority and tags | 51 | 51 | 1 | 35 |
+| Comments | 61 | 61 | 1 | 49 |
+| Docs | 47 | 47 | 1 | 42 |
+| Files | 52 | 52 | 1 | 44 |
+| Linked tests | 65 | 65 | 1 | 52 |
+| Related edge | 51 | 51 | 1 | 41 |
+| Status and note | 54 | 54 | 1 | 45 |
+| Older body | 53 | 53 | 1 | 44 |
+
+Timings on the shared host used Node 24.19.0 and SDK 2026.12.1. The baseline
+(`edb328a`) was instrumented to count operations without changing its test logic.
+Its default watchdog expired at 900.3 s, so the baseline was repeated with
+`PM_TEST_TIME_SCALE=3`.
+Both completed full-depth runs passed all nine file tests.
+
+| Local run | Seeded model | Whole file |
+| --- | ---: | ---: |
+| Baseline, full depth | 1040.9 s | 1070.0 s |
+| Bounded, full depth | 199.2 s | 254.0 s |
+| Bounded, quick depth | 17.4 s | 60.4 s |
+
+No other test in this file exceeded 120 s at full depth. The slowest other test
+took 8.9 s on the baseline and 24.6 s with the bound.
+
+File-link revert proof: temporarily exclude `files` and the accompanying
+`updated_at` change from the native revision hash. With
+`PM_TEST_DEPTH=quick node --test --test-name-pattern='seeded model' test/handoff-repair.test.ts`
+the test exits 1 with `AssertionError: seed 0x5eed2025 sequence 0`: the SDK source
+rows expect one stale group, but repair returns none. The mutation was restored
+before the verification runs.
+
 Interleaving tests use one shared non-git tracker. Each of the six boundaries
 before/after initial read, atomic append and verification read receives a real
 competing source edit, identical native peer append or foreign receipt-shaped
