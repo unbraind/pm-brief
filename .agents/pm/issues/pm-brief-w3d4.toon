@@ -1,0 +1,28 @@
+id: pm-brief-w3d4
+title: Bound seeded handoff repair model runtime
+description: Keep the fixed-seed 500-sequence handoff repair model and full native source-state checks while bounding fixture growth in the daily release gate.
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-brief#260"
+created_at: "2026-12-05T18:27:59.667Z"
+updated_at: "2026-12-05T19:10:24.278Z"
+author: codex-sol
+comments[6]{created_at,author,text}:
+  "2026-12-05T18:28:12.058Z",codex-sol,Issue #260 reports 539 s locally at full depth and 815 s then a 900 s timeout on the hosted release runner. Establishing a comparable local full-file baseline with per-operation and replay diagnostics before capping fixture history. The native source-state oracle and regression mutation check remain in scope.
+  "2026-12-05T18:33:51.219Z",codex-sol,"The model now rotates the whole native tracker every 25 sequences, carrying the original RNG and only bounded source values that can make repeated operations no-ops. It primes later packets with a genuine renewal for same-packet replays and independently checks the first mutation of each kind against an initial-only packet. Aged coverage requires five prior renewals. The oracle still compares all three full SDK source rows."
+  "2026-12-05T18:37:48.196Z",codex-sol,"Revert proof: temporarily omitted files and updated_at from native revision hashing so the link write timestamp could not hide the missing file detection. PM_TEST_DEPTH=quick node --test --test-name-pattern=\"seeded model\" test/handoff-repair.test.ts exited 1 with AssertionError: seed 0x5eed2025 sequence 0 (expected one stale group, got zero). The production source was restored and has no diff."
+  "2026-12-05T18:44:44.050Z",codex-sol,The comparison uses Node 24.19.0 and the pinned SDK 2026.12.1. The original model hit its default watchdog locally at 900.3 s on the shared host. A second original-source run with an extended watchdog will collect the completed full-depth duration and operation counts.
+  "2026-12-05T18:52:02.281Z",codex-sol,"Final implementation passed both linked commands via pm test --run --progress. Full depth: 9/9, model 199.230 s, file 253.985 s. Quick: 9/9, model 17.355 s, file 60.392 s. Full run has 500 sequences, 499 same-packet renewal replays, 500 initial acknowledgment replays, 452 changed-revision round trips and 48 no-ops. Every operation passed fresh and aged packet checks. The slowest other test in the optimized full file was 24.581 s."
+  "2026-12-05T19:09:44.001Z",codex-sol,"Completed baseline from edb328a with only counter instrumentation and PM_TEST_TIME_SCALE=3: 9/9 tests, model 1040.859 s and file 1069.978 s. Before/after counts in operation order are identical: body/description 66, title/priority/tags 51, comments 61, docs 47, files 52, linked tests 65, related edge 51, status/note 54, older body 53. Both ran 499 same-packet renewal replays, 500 initial-acknowledgment replays, 452 randomized renewal round trips, and 48 native no-ops. Other tests peaked at 8.870 s before and 24.581 s after; no other test needed a bound. Test build passed."
+files[2]{path,scope}:
+  CHANGELOG.md,project
+  test/handoff-repair.test.ts,project
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  env PM_TEST_DEPTH=full node --test test/handoff-repair.test.ts,project,900,codex-sol,"2026-12-05T18:32:41.275Z",local_mutation,fix/260-bound-handoff-model
+  env PM_TEST_DEPTH=quick node --test test/handoff-repair.test.ts,project,300,codex-sol,"2026-12-05T18:32:44.208Z",local_mutation,fix/260-bound-handoff-model
+docs[1]{path,scope}:
+  docs/handoff-repair-validation.md,project
+github_number: 260
+github_url: "https://github.com/unbraind/pm-brief/issues/260"
+body: ""
