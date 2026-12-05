@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#258](https://github.com/unbraind/pm-brief/pull/258))
+
 ## 2026.12.4 - 2026-12-04
 
 ### Dependencies
@@ -8,6 +14,10 @@
 - Bump the pm-toolchain group with 4 updates ([#255](https://github.com/unbraind/pm-brief/pull/255))
 
 ## 2026.11.29 - 2026-12-01
+
+### Fixed
+
+- Shared delivery PR \#192 is duplicated as importer identity and blocks gated sync ([pm-brief-github-7e06b2eb1b44-213](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-213.toon))
 
 ### Dependencies
 
@@ -21,6 +31,10 @@
 - Bump @types/node from 26.6.6 to 26.6.7 in the dependencies group ([#245](https://github.com/unbraind/pm-brief/pull/245))
 
 ## 2026.11.26 - 2026-11-26
+
+### Closed
+
+- Closed: Daily Release workflow is failing ([pm-brief-github-7e06b2eb1b44-187](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-187.toon))
 
 ### Dependencies
 
@@ -60,6 +74,10 @@ No changes.
 - Bump unbraind/pm-github/.github/workflows/pm-github-closeout.yml ([#220](https://github.com/unbraind/pm-brief/pull/220))
 
 ## 2026.11.11 - 2026-11-11
+
+### Fixed
+
+- Replace future-date empty-window fixture blocking PM .25 toolchain CI ([pm-brief-github-7e06b2eb1b44-193](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-193.toon))
 
 ### Other
 
@@ -125,6 +143,11 @@ No changes.
 ### Other
 
 - Point the npm homepage at the package catalog and link the author ([pm-brief-kgt1](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/chores/pm-brief-kgt1.toon))
+
+### Closed
+
+- Closed: Point the npm homepage at the package's website and link the author ([pm-brief-github-7e06b2eb1b44-184](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-184.toon))
+- Closed: Daily Release workflow is failing ([pm-brief-github-7e06b2eb1b44-182](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-182.toon))
 
 ## 2026.10.25 - 2026-10-25
 
