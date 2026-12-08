@@ -5402,7 +5402,7 @@ function classifyPaths(paths: string[], pmRootRel: string, historyIds: Set<strin
 
 export default defineExtension({
   name: "pm-brief",
-  version: "2026.12.5",
+  version: "2026.12.8",
   description: "Token-budgeted agent briefs and next-work plans for pm workspaces",
   activate(api: ExtensionApi) {
     registerCommands(api);
