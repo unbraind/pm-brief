@@ -1,3 +1,4 @@
+import { handoffRefusal } from "./support/refusal.ts";
 import { testTime } from "./support/time.ts";
 import { testDepth } from "./support/depth.ts";
 import assert from "node:assert/strict";
@@ -8,7 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { after, before, test } from "node:test";
 import { PmClient } from "@unbrained/pm-cli/sdk";
 import type { ListedItem } from "@unbrained/pm-cli/sdk";
-import { acknowledgeHandoff, createHandoff, HandoffError, inspectHandoffRepair, renewHandoff } from "../index.ts";
+import { acknowledgeHandoff, createHandoff, inspectHandoffRepair, renewHandoff } from "../index.ts";
 import type { HandoffAcknowledgedGroup, HandoffContract, HandoffEvidence, HandoffOptions, HandoffPacket, HandoffRepair, HandoffRenewal } from "../index.ts";
 
 const workspace = await mkdtemp(join(tmpdir(), "brief-recorded-coverage-"));
@@ -27,8 +28,7 @@ function answers(packet: HandoffPacket) { return { digest: packet.digest, questi
 function response(repair: HandoffRepair, ids = repair.groups.map(row => row.id)): HandoffRenewal {
   return { digest: repair.digest, groups: repair.groups.filter(row => ids.includes(row.id)).map(row => ({ id: row.id, target: row.target, questions: {}, assumptions: {}, evidence: Object.fromEntries(row.requiredEvidence.map(link => [link.id, "  Renewed reference\r\nno approval implied  "])) })) };
 }
-/** Assert typed stale and acknowledgment refusals without matching implementation prose. */
-function refuses(code: string) { return (error: unknown) => { assert.ok(error instanceof HandoffError); assert.equal(error.code, code); assert.ok(error.remedy.length > 10); return true; }; }
+const refuses = (code: string) => handoffRefusal(code, 10);
 /** Mutate real native links for each supported evidence collection. */
 async function link(id: string, kind: HandoffEvidence["kind"], ref: string, add: boolean): Promise<void> {
   if (kind === "tests") await client.run("test", { id, options: add ? { add: [`command=${ref}`] } : { remove: [`command=${ref}`] } });

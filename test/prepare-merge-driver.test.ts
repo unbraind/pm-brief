@@ -123,23 +123,19 @@ test("a pm-ops too old to export the launcher entry fails the install", posixOnl
   assert.match(result.stderr, /ERR_PACKAGE_PATH_NOT_EXPORTED/);
 });
 
-test("a pm-ops directory without a manifest preserves the installer resolution error", posixOnly, () => {
-  const directory = checkout("no-manifest", "no-manifest");
-  const result = prepare(directory, hostPath);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Cannot find module 'pm-ops\/merge-driver\/prepare'/);
-  assert.doesNotMatch(result.stderr, /skipping merge-driver install/);
-  assert.deepEqual(registeredDrivers(directory), []);
-});
-
-test("a dangling pm-ops link preserves the installer resolution error", posixOnly, () => {
-  const directory = checkout("broken", "broken");
-  const result = prepare(directory, hostPath);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Cannot find module 'pm-ops\/merge-driver\/prepare'/);
-  assert.doesNotMatch(result.stderr, /skipping merge-driver install/);
-  assert.deepEqual(registeredDrivers(directory), []);
-});
+for (const [title, layout] of [
+  ["a pm-ops directory without a manifest preserves the installer resolution error", "no-manifest"],
+  ["a dangling pm-ops link preserves the installer resolution error", "broken"],
+] as const) {
+  test(title, posixOnly, () => {
+    const directory = checkout(layout, layout);
+    const result = prepare(directory, hostPath);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Cannot find module 'pm-ops\/merge-driver\/prepare'/);
+    assert.doesNotMatch(result.stderr, /skipping merge-driver install/);
+    assert.deepEqual(registeredDrivers(directory), []);
+  });
+}
 
 test("an inconclusive lookup preserves the installer error instead of the probe error", posixOnly, () => {
   const directory = checkout("lookup-file", "absent");

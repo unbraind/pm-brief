@@ -1,21 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { fingerprint } from "./tracker-fingerprint.ts";
+import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { PmClient, certifyCompleteListResult, estimatePmOutputTokens } from "@unbrained/pm-cli/sdk";
 import { buildDecisionAlternatives } from "../alternatives.ts";
 
-/** Hash every source byte in an explicitly supplied tracker copy, without logging paths. */
-async function fingerprint(directory: string): Promise<string> {
-  const hash = createHash("sha256");
-  for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
-    hash.update(entry.name);
-    const path = join(directory, entry.name);
-    hash.update(entry.isDirectory() ? await fingerprint(path) : await readFile(path));
-  }
-  return hash.digest("hex");
-}
 
 const pmRoot = resolve(process.argv[2]);
 const ids = process.argv.slice(3);

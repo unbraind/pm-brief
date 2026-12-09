@@ -1,16 +1,18 @@
+import { assertFixtureCommand, fixtureCommand, initGitFixture, seedGitFixture } from "./support/git-fixture.ts";
+import { activateBrief, INSTALLED_PM_BIN } from "./support/brief-activation.ts";
 import assert from "node:assert/strict";
 import test, { describe } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { readSettings, resolveItemTypeRegistry } from "@unbrained/pm-cli/sdk";
-import { activateExtensionForTest, runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
+import { runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
 import { listMergeReceipts } from "@unbrained/pm-cli/sdk/merge";
-import type { ExtensionActivationResult, ExtensionCapability, FlagDefinition } from "@unbrained/pm-cli/sdk/authoring";
-import extension, {
+import type { FlagDefinition } from "@unbrained/pm-cli/sdk/authoring";
+import {
   buildBrief,
   buildDelta,
   buildDivergence,
@@ -83,25 +85,6 @@ import extension, {
   type DeltaSummary,
 } from "../index.ts";
 
-/**
- * Capabilities the on-disk `manifest.json` declares.
- *
- * Read from the manifest rather than hard-coded so the tests activate under the
- * exact capability grant the published package ships with: a surface registered
- * without a matching manifest capability fails activation here the same way it
- * would in the CLI, instead of passing against a permissive stub.
- */
-const MANIFEST_CAPABILITIES: readonly ExtensionCapability[] = (
-  JSON.parse(
-    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "manifest.json"), "utf8"),
-  ) as { capabilities: ExtensionCapability[] }
-).capabilities;
-
-/** Latest project-local pm CLI used by real-workspace integration tests. */
-const INSTALLED_PM_BIN = fileURLToPath(
-  new URL(process.platform === "win32" ? "../node_modules/.bin/pm.cmd" : "../node_modules/.bin/pm", import.meta.url),
-);
-
 /** CLI entry point for fixtures, invoked via Node so it also works on Windows. */
 const INSTALLED_PM_ENTRY = fileURLToPath(new URL("./dist/cli.js", import.meta.resolve("@unbrained/pm-cli/package.json")));
 
@@ -112,28 +95,6 @@ interface DivergeCommandResult {
   output?: string;
   verdict?: string;
   pmBriefRendered?: boolean;
-}
-
-let cachedActivation: Promise<ExtensionActivationResult> | undefined;
-
-/**
- * Activate pm-brief through pm's real extension loader, once per test process.
- *
- * Replaces the previous hand-built `api` doubles: those could not satisfy the
- * real `ExtensionApi` contract without casting, and silently skipped the
- * capability governance the host applies. Activation is deterministic and has no
- * side effects, so the result is memoized and shared across tests.
- */
-function activateBrief(): Promise<ExtensionActivationResult> {
-  cachedActivation ??= (async () => {
-    const activation = await activateExtensionForTest(extension, {
-      name: "pm-brief",
-      capabilities: MANIFEST_CAPABILITIES,
-    });
-    assert.deepEqual(activation.failed, [], "extension activation must not fail");
-    return activation;
-  })();
-  return cachedActivation;
 }
 
 /** Command paths registered by the extension, in registration order. */
@@ -1382,7 +1343,8 @@ test("renderSlackBrief renders actionable brief insights", () => {
   assert.match(slack, /• warning: requested focus id\(s\) were not found: pm-missing — `pm get pm-missing`/);
 });
 
-test("renderMarkdownBrief includes Recent Activity section when history is present", () => {
+/** Sample a brief with one recorded activity entry for the Markdown and prompt views. */
+function briefWithActivity(): AgentBrief {
   const brief = buildBrief(items, {
     generatedAt: "2026-06-06T00:00:00Z",
     focusIds: ["pm-a"],
@@ -1390,18 +1352,17 @@ test("renderMarkdownBrief includes Recent Activity section when history is prese
     pmRoot: ".agents/pm",
   });
   brief.recentActivity = [{ timestamp: "2026-06-05T12:00:00Z", operation: "comment", itemId: "pm-a" }];
+  return brief;
+}
+
+test("renderMarkdownBrief includes Recent Activity section when history is present", () => {
+  const brief = briefWithActivity();
   const markdown = renderMarkdownBrief(brief);
   assert.match(markdown, /## Recent Activity/);
 });
 
 test("renderAgentPrompt includes recent activity when history is present", () => {
-  const brief = buildBrief(items, {
-    generatedAt: "2026-06-06T00:00:00Z",
-    focusIds: ["pm-a"],
-    includeHistory: true,
-    pmRoot: ".agents/pm",
-  });
-  brief.recentActivity = [{ timestamp: "2026-06-05T12:00:00Z", operation: "comment", itemId: "pm-a" }];
+  const brief = briefWithActivity();
   const prompt = renderAgentPrompt(brief);
   assert.match(prompt, /Recent activity:/);
 });
@@ -1980,6 +1941,82 @@ function divEvent(
   };
 }
 
+/** Project fixture events onto one present or absent side of a divergence. */
+function divSide(itemPresent: boolean, ...events: DivergeEvent[]) {
+  return { events, itemPresent };
+}
+
+/** Recreate the same shared ancestor event, with an optional initial open status. */
+function divAncestor(withStatus = false): DivergeEvent {
+  return divEvent("create", "2026-07-19T00:00:00Z", withStatus ? [{ op: "add", path: "/metadata/status", value: "open" }] : [], { afterHash: "a0" });
+}
+
+/** Build the standard base or head update used by divergence fixtures. */
+function divUpdate(side: "base" | "head", path: string, value: unknown): DivergeEvent {
+  const hour = side === "base" ? "01" : "02";
+  return divEvent("update", `2026-07-20T${hour}:00:00Z`, [{ op: "replace", path, value }], { afterHash: side === "base" ? "b1" : "h1" });
+}
+
+/** Default to a related pair of branches with the merge driver installed. */
+function divergenceFixture(overrides: Partial<Parameters<typeof buildDivergence>[1]> = {}) {
+  return {
+    base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
+    workspace: ".agents/pm", pmVersion: "test",
+    fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+    ...overrides,
+  };
+}
+
+/** Render a divergence in every public human-readable representation. */
+function allDivergenceViews(summary: ReturnType<typeof buildDivergence>) {
+  return {
+    markdown: renderMarkdownDivergence(summary),
+    text: renderTextDivergence(summary),
+    slack: renderSlackDivergence(summary),
+  };
+}
+
+
+/** Classify nonoverlapping priority and assignee edits. */
+function unionSafeFixture() {
+  return classifyItemDivergence({
+    id: "pm-uni",
+    ancestor: divSide(true, divAncestor()),
+    base: divSide(true, divAncestor(), divUpdate("base", "/metadata/priority", 1)),
+    head: divSide(true, divAncestor(), divUpdate("head", "/metadata/assignee", "bob")),
+  });
+}
+
+/** Classify a status field collision from two competing updates. */
+function collisionFixture() {
+  return classifyItemDivergence({
+    id: "pm-coll",
+    ancestor: divSide(true, divAncestor(true)),
+    base: divSide(true, divAncestor(true), divUpdate("base", "/metadata/status", "closed")),
+    head: divSide(true, divAncestor(true), divUpdate("head", "/metadata/status", "in_progress")),
+  });
+}
+
+/** Classify a head-only item without an ancestor or base item. */
+function headOnlyFixture() {
+  return classifyItemDivergence({
+    id: "pm-h",
+    ancestor: divSide(false),
+    base: divSide(false),
+    head: divSide(true, divEvent("create", "2026-07-20T01:00:00Z", [{ op: "add", path: "/metadata/title", value: "H" }], { afterHash: "h1" })),
+  });
+}
+
+/** Classify a shared item updated only on the head branch. */
+function headUpdatedFixture(id = "pm-h") {
+  return classifyItemDivergence({
+    id,
+    ancestor: divSide(true, divAncestor()),
+    base: divSide(true, divAncestor()),
+    head: divSide(true, divAncestor(), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })),
+  });
+}
+
 describe("brief diverge / buildDivergence", () => {
   test("parseHistoryJsonl tolerates blank and malformed lines", () => {
     const text = [
@@ -2027,12 +2064,7 @@ describe("brief diverge / buildDivergence", () => {
   });
 
   test("classifyItemDivergence: head-only when only head has new events", () => {
-    const result = classifyItemDivergence({
-      id: "pm-1",
-      ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-      base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-      head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true },
-    });
+    const result = headUpdatedFixture("pm-1");
     assert.equal(result.kind, "head-only");
     assert.equal(result.severity, "low");
     assert.equal(result.head.eventCount, 1);
@@ -2042,20 +2074,20 @@ describe("brief diverge / buildDivergence", () => {
   test("classifyItemDivergence: base-only when only base has new events", () => {
     const result = classifyItemDivergence({
       id: "pm-1",
-      ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-      base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/title", value: "New" }], { afterHash: "b1" })], itemPresent: true },
-      head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
+      ancestor: divSide(true, divAncestor()),
+      base: divSide(true, divAncestor(), divUpdate("base", "/metadata/title", "New")),
+      head: divSide(true, divAncestor()),
     });
     assert.equal(result.kind, "base-only");
   });
 
   test("classifyItemDivergence: unchanged when neither side has new events", () => {
-    const ancestorEvent = divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" });
+    const ancestorEvent = divAncestor();
     const result = classifyItemDivergence({
       id: "pm-1",
-      ancestor: { events: [ancestorEvent], itemPresent: true },
-      base: { events: [ancestorEvent], itemPresent: true },
-      head: { events: [ancestorEvent], itemPresent: true },
+      ancestor: divSide(true, ancestorEvent),
+      base: divSide(true, ancestorEvent),
+      head: divSide(true, ancestorEvent),
     });
     assert.equal(result.kind, "unchanged");
   });
@@ -2063,33 +2095,33 @@ describe("brief diverge / buildDivergence", () => {
   test("classifyItemDivergence: duplicate-id when item absent at ancestor but present on both sides", () => {
     const result = classifyItemDivergence({
       id: "pm-dup",
-      ancestor: { events: [], itemPresent: false },
-      base: { events: [divEvent("create", "2026-07-20T01:00:00Z", [{ op: "add", path: "/metadata/title", value: "Base" }], { afterHash: "b1" })], itemPresent: true },
-      head: { events: [divEvent("create", "2026-07-20T02:00:00Z", [{ op: "add", path: "/metadata/title", value: "Head" }], { afterHash: "h1" })], itemPresent: true },
+      ancestor: divSide(false),
+      base: divSide(true, divEvent("create", "2026-07-20T01:00:00Z", [{ op: "add", path: "/metadata/title", value: "Base" }], { afterHash: "b1" })),
+      head: divSide(true, divEvent("create", "2026-07-20T02:00:00Z", [{ op: "add", path: "/metadata/title", value: "Head" }], { afterHash: "h1" })),
     });
     assert.equal(result.kind, "duplicate-id");
     assert.equal(result.severity, "high");
   });
 
   test("classifyItemDivergence: delete-vs-edit when .toon absent on exactly one side", () => {
-    const ancestorEvent = divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" });
+    const ancestorEvent = divAncestor();
     const result = classifyItemDivergence({
       id: "pm-del",
-      ancestor: { events: [ancestorEvent], itemPresent: true },
-      base: { events: [ancestorEvent, divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "closed" }], { afterHash: "b1" })], itemPresent: false },
-      head: { events: [ancestorEvent, divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true },
+      ancestor: divSide(true, ancestorEvent),
+      base: divSide(false, ancestorEvent, divUpdate("base", "/metadata/status", "closed")),
+      head: divSide(true, ancestorEvent, divUpdate("head", "/metadata/status", "in_progress")),
     });
     assert.equal(result.kind, "delete-vs-edit");
     assert.equal(result.severity, "high");
   });
 
   test("classifyItemDivergence: field-collision when both sides touch the same non-benign field", () => {
-    const ancestorEvent = divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" });
+    const ancestorEvent = divAncestor(true);
     const result = classifyItemDivergence({
       id: "pm-coll",
-      ancestor: { events: [ancestorEvent], itemPresent: true },
-      base: { events: [ancestorEvent, divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "closed" }], { afterHash: "b1" })], itemPresent: true },
-      head: { events: [ancestorEvent, divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true },
+      ancestor: divSide(true, ancestorEvent),
+      base: divSide(true, ancestorEvent, divUpdate("base", "/metadata/status", "closed")),
+      head: divSide(true, ancestorEvent, divUpdate("head", "/metadata/status", "in_progress")),
     });
     assert.equal(result.kind, "field-collision");
     assert.equal(result.severity, "medium");
@@ -2097,12 +2129,12 @@ describe("brief diverge / buildDivergence", () => {
   });
 
   test("classifyItemDivergence: union-safe when both sides touch disjoint fields", () => {
-    const ancestorEvent = divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" });
+    const ancestorEvent = divAncestor(true);
     const result = classifyItemDivergence({
       id: "pm-uni",
-      ancestor: { events: [ancestorEvent], itemPresent: true },
-      base: { events: [ancestorEvent, divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/priority", value: 1 }], { afterHash: "b1" })], itemPresent: true },
-      head: { events: [ancestorEvent, divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/assignee", value: "bob" }], { afterHash: "h1" })], itemPresent: true },
+      ancestor: divSide(true, ancestorEvent),
+      base: divSide(true, ancestorEvent, divUpdate("base", "/metadata/priority", 1)),
+      head: divSide(true, ancestorEvent, divUpdate("head", "/metadata/assignee", "bob")),
     });
     assert.equal(result.kind, "union-safe");
     assert.equal(result.severity, "low");
@@ -2110,12 +2142,12 @@ describe("brief diverge / buildDivergence", () => {
   });
 
   test("BENIGN_FIELDS alone never yields field-collision", () => {
-    const ancestorEvent = divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" });
+    const ancestorEvent = divAncestor();
     const result = classifyItemDivergence({
       id: "pm-benign",
-      ancestor: { events: [ancestorEvent], itemPresent: true },
-      base: { events: [ancestorEvent, divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/updated_at", value: "2026-07-20T01:00:00Z" }], { afterHash: "b1" })], itemPresent: true },
-      head: { events: [ancestorEvent, divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/updated_at", value: "2026-07-20T02:00:00Z" }], { afterHash: "h1" })], itemPresent: true },
+      ancestor: divSide(true, ancestorEvent),
+      base: divSide(true, ancestorEvent, divUpdate("base", "/metadata/updated_at", "2026-07-20T01:00:00Z")),
+      head: divSide(true, ancestorEvent, divUpdate("head", "/metadata/updated_at", "2026-07-20T02:00:00Z")),
     });
     // both sides only touched /metadata/updated_at (benign) — disjoint non-benign fields → union-safe
     assert.equal(result.kind, "union-safe");
@@ -2124,22 +2156,11 @@ describe("brief diverge / buildDivergence", () => {
 
   test("buildDivergence verdict precedence: review-required beats union-safe", () => {
     const items = [
-      classifyItemDivergence({
-        id: "pm-uni",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/priority", value: 1 }], { afterHash: "b1" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/assignee", value: "bob" }], { afterHash: "h1" })], itemPresent: true },
-      }),
-      classifyItemDivergence({
-        id: "pm-coll",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "closed" }], { afterHash: "b1" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true },
-      }),
+      unionSafeFixture(),
+      collisionFixture(),
     ];
     const summary = buildDivergence(items, {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test", fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture(),
     });
     assert.equal(summary.verdict, "review-required");
     // field-collision (rank 2) before union-safe (rank 3)
@@ -2150,9 +2171,9 @@ describe("brief diverge / buildDivergence", () => {
   test("large high-severity divergence stays bounded without hiding safety guidance", () => {
     const collisions = Array.from({ length: 8 }, (_, index) => classifyItemDivergence({
       id: `pm-duplicate-${index}`,
-      ancestor: { events: [], itemPresent: false },
-      base: { events: [divEvent("create", "2026-07-20T01:00:00Z", [], { afterHash: `base-${index}` })], itemPresent: true },
-      head: { events: [divEvent("create", "2026-07-20T02:00:00Z", [], { afterHash: `head-${index}` })], itemPresent: true },
+      ancestor: divSide(false),
+      base: divSide(true, divEvent("create", "2026-07-20T01:00:00Z", [], { afterHash: `base-${index}` })),
+      head: divSide(true, divEvent("create", "2026-07-20T02:00:00Z", [], { afterHash: `head-${index}` })),
     }));
     const summary = buildDivergence(collisions, {
       base: "main",
@@ -2175,24 +2196,20 @@ describe("brief diverge / buildDivergence", () => {
     assert.ok(summary.recommendedCommands.includes("pm brief since 2026-07-20T00:00:00Z"));
 
     const unrelated = { ...summary, unrelatedHistories: true };
-    for (const output of [renderMarkdownDivergence(unrelated), renderTextDivergence(unrelated), renderSlackDivergence(unrelated)]) {
+    for (const output of Object.values(allDivergenceViews(unrelated))) {
       assert.match(output, /unrelated histories/i);
       assert.match(output, /merge driver fence not installed/i);
       assert.match(output, /7 .*omitted|truncated.*7/i);
     }
 
     const full = buildDivergence(collisions, {
-      base: "main", head: "agent-work", baseSha: "base", headSha: "head", ancestorSha: "ancestor",
-      workspace: ".agents/pm", pmVersion: "test",
-      fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture({ head: "agent-work", baseSha: "base", headSha: "head", ancestorSha: "ancestor" }),
       tokenBudget: 1_000_000,
       maxItems: 8,
       format: "json",
     });
     const partiallyTrimmed = buildDivergence(collisions, {
-      base: "main", head: "agent-work", baseSha: "base", headSha: "head", ancestorSha: "ancestor",
-      workspace: ".agents/pm", pmVersion: "test",
-      fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture({ head: "agent-work", baseSha: "base", headSha: "head", ancestorSha: "ancestor" }),
       tokenBudget: Math.floor(full.budget!.estimatedTokens * 0.7),
       maxItems: 8,
       format: "json",
@@ -2202,32 +2219,20 @@ describe("brief diverge / buildDivergence", () => {
 
   test("buildDivergence verdict: union-safe when all both-sided items are union-safe", () => {
     const items = [
-      classifyItemDivergence({
-        id: "pm-uni",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/priority", value: 1 }], { afterHash: "b1" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/assignee", value: "bob" }], { afterHash: "h1" })], itemPresent: true },
-      }),
+      unionSafeFixture(),
     ];
     const summary = buildDivergence(items, {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test", fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture(),
     });
     assert.equal(summary.verdict, "union-safe");
   });
 
   test("buildDivergence verdict: clean when no both-sided items", () => {
     const items = [
-      classifyItemDivergence({
-        id: "pm-h",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true },
-      }),
+      headUpdatedFixture(),
     ];
     const summary = buildDivergence(items, {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test", fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture(),
     });
     assert.equal(summary.verdict, "clean");
     // head-only is not rendered without --include-clean
@@ -2235,46 +2240,31 @@ describe("brief diverge / buildDivergence", () => {
   });
 
   test("buildDivergence deterministic ordering: duplicate-id before delete-vs-edit before field-collision before union-safe, tie-break by id", () => {
-    const items = [
-      classifyItemDivergence({
-        id: "pm-z",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/assignee", value: "x" }], { afterHash: "b1" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/priority", value: 1 }], { afterHash: "h1" })], itemPresent: true },
-      }),
-      classifyItemDivergence({
-        id: "pm-a",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/assignee", value: "x" }], { afterHash: "b1" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/priority", value: 1 }], { afterHash: "h1" })], itemPresent: true },
-      }),
-    ];
+    const items = ["pm-z", "pm-a"].map(id => classifyItemDivergence({
+      id,
+      ancestor: divSide(true, divAncestor(true)),
+      base: divSide(true, divAncestor(true), divUpdate("base", "/metadata/assignee", "x")),
+      head: divSide(true, divAncestor(true), divUpdate("head", "/metadata/priority", 1)),
+    }));
     // both are union-safe; tie-break by id ascending → pm-a before pm-z
     const summary = buildDivergence(items, {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test", fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture(),
     });
     assert.deepEqual(summary.items.map((i) => i.id), ["pm-a", "pm-z"]);
   });
 
   test("buildDivergence --include-clean surfaces one-sided items", () => {
     const items = [
-      classifyItemDivergence({
-        id: "pm-h",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true },
-      }),
+      headUpdatedFixture(),
       classifyItemDivergence({
         id: "pm-b",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/title", value: "New" }], { afterHash: "b1" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
+        ancestor: divSide(true, divAncestor()),
+        base: divSide(true, divAncestor(), divUpdate("base", "/metadata/title", "New")),
+        head: divSide(true, divAncestor()),
       }),
     ];
     const summary = buildDivergence(items, {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test", fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture(),
       includeClean: true,
     });
     // head-only (rank 4) before base-only (rank 5)
@@ -2283,16 +2273,10 @@ describe("brief diverge / buildDivergence", () => {
 
   test("buildDivergence: unrelated histories (ancestorSha === undefined) treats every changed item as one-sided", () => {
     const items = [
-      classifyItemDivergence({
-        id: "pm-h",
-        ancestor: { events: [], itemPresent: false },
-        base: { events: [], itemPresent: false },
-        head: { events: [divEvent("create", "2026-07-20T01:00:00Z", [{ op: "add", path: "/metadata/title", value: "H" }], { afterHash: "h1" })], itemPresent: true },
-      }),
+      headOnlyFixture(),
     ];
     const summary = buildDivergence(items, {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: undefined,
-      workspace: ".agents/pm", pmVersion: "test", fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture({ ancestorSha: undefined }),
       includeClean: true,
     });
     assert.equal(summary.ancestorSha, undefined);
@@ -2301,17 +2285,8 @@ describe("brief diverge / buildDivergence", () => {
   });
 
   test("buildDivergence: unrelatedHistories is an explicit boolean that survives JSON round-trip", () => {
-    const item = classifyItemDivergence({
-      id: "pm-h",
-      ancestor: { events: [], itemPresent: false },
-      base: { events: [], itemPresent: false },
-      head: { events: [divEvent("create", "2026-07-20T01:00:00Z", [{ op: "add", path: "/metadata/title", value: "H" }], { afterHash: "h1" })], itemPresent: true },
-    });
-    const common = {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2",
-      workspace: ".agents/pm", pmVersion: "test",
-      fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
-    };
+    const item = headOnlyFixture();
+    const common = divergenceFixture();
 
     const unrelated = buildDivergence([item], { ...common, ancestorSha: undefined });
     assert.equal(unrelated.unrelatedHistories, true);
@@ -2327,17 +2302,8 @@ describe("brief diverge / buildDivergence", () => {
   });
 
   test("buildDivergence recommends --allow-unrelated-histories only when there is no merge base", () => {
-    const item = classifyItemDivergence({
-      id: "pm-h",
-      ancestor: { events: [], itemPresent: false },
-      base: { events: [], itemPresent: false },
-      head: { events: [divEvent("create", "2026-07-20T01:00:00Z", [{ op: "add", path: "/metadata/title", value: "H" }], { afterHash: "h1" })], itemPresent: true },
-    });
-    const common = {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2",
-      workspace: ".agents/pm", pmVersion: "test",
-      fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
-    };
+    const item = headOnlyFixture();
+    const common = divergenceFixture();
 
     // git refuses a no-merge-base merge outright, so the bare form would be a
     // command that cannot succeed.
@@ -2438,9 +2404,7 @@ describe("brief diverge / buildDivergence", () => {
 
   test("renderMarkdownDivergence emits verdict heading and empty case", () => {
     const summary = buildDivergence([], {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test", generatedAt: "2026-07-24T00:00:00Z",
-      fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture({ generatedAt: "2026-07-24T00:00:00Z" }),
     });
     const md = renderMarkdownDivergence(summary);
     assert.match(md, /No pm item divergence between main and feat\/x/);
@@ -2448,17 +2412,10 @@ describe("brief diverge / buildDivergence", () => {
 
   test("renderMarkdownDivergence emits fence warning when not ok", () => {
     const items = [
-      classifyItemDivergence({
-        id: "pm-uni",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/priority", value: 1 }], { afterHash: "b1" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/assignee", value: "bob" }], { afterHash: "h1" })], itemPresent: true },
-      }),
+      unionSafeFixture(),
     ];
     const summary = buildDivergence(items, {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test", generatedAt: "2026-07-24T00:00:00Z",
-      fence: { attributesInstalled: false, driversConfigured: true, ok: false, missing: [".gitattributes entries"] },
+      ...divergenceFixture({ generatedAt: "2026-07-24T00:00:00Z", fence: { attributesInstalled: false, driversConfigured: true, ok: false, missing: [".gitattributes entries"] } }),
     });
     const md = renderMarkdownDivergence(summary);
     assert.match(md, /Merge Driver Fence Not Installed/);
@@ -2467,17 +2424,10 @@ describe("brief diverge / buildDivergence", () => {
 
   test("renderTextDivergence and renderSlackDivergence produce expected output", () => {
     const items = [
-      classifyItemDivergence({
-        id: "pm-coll",
-        ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" })], itemPresent: true },
-        base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "closed" }], { afterHash: "b1" })], itemPresent: true },
-        head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true },
-      }),
+      collisionFixture(),
     ];
     const summary = buildDivergence(items, {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test", generatedAt: "2026-07-24T00:00:00Z",
-      fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture({ generatedAt: "2026-07-24T00:00:00Z" }),
     });
     const text = renderTextDivergence(summary);
     assert.match(text, /Divergence: main <- feat\/x/);
@@ -2501,13 +2451,11 @@ describe("brief diverge end-to-end", () => {
   for (const { name, tracker, absolute } of cases) test(name, async () => {
     const tmpDir = await realpath(await mkdtemp(join(tmpdir(), "pm-diverge-test-")));
     try {
-      const git = (args: string[]) => { const r = spawnSync("git", args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
-      const pm = (args: string[]) => { const r = spawnSync(process.execPath, [INSTALLED_PM_ENTRY, ...args], { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`pm ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
+      const git = fixtureCommand(tmpDir, "git", "git", [], 64 * 1024 * 1024);
+      const pm = fixtureCommand(tmpDir, process.execPath, "pm", [INSTALLED_PM_ENTRY], 64 * 1024 * 1024);
 
       // init repo
-      git(["init"]);
-      git(["config", "user.email", "test@test.com"]);
-      git(["config", "user.name", "Test"]);
+      initGitFixture(git, "test@test.com", "Test");
       const pmPath = join(tmpDir, tracker);
 
       // init pm tracker
@@ -2774,6 +2722,25 @@ function dupItem(id: string, opts: { title?: string; status?: string; type?: str
   };
 }
 
+/** Two fixture items with the same title for exact and reciprocal matches. */
+function sameTitlePair(): PmItem[] {
+  return ["pm-a", "pm-b"].map(id => dupItem(id, { title: "Fix flaky auth test" }));
+}
+
+/** Two distinct equal-title pairs used to exercise sorting and truncation. */
+function twoDuplicatePairs(): PmItem[] {
+  return [
+    dupItem("pm-a", { title: "x" }), dupItem("pm-b", { title: "x" }),
+    dupItem("pm-c", { title: "y" }), dupItem("pm-d", { title: "y" }),
+  ];
+}
+
+/** Invoke duplicates against an absent tracker to prove validation precedes reads. */
+async function runDuplicateOptions(options: Record<string, unknown>) {
+  const { commands } = await activateBrief();
+  return runRegisteredCommandForTest(commands, { command: "brief duplicates", options, pmRoot: "/nonexistent-tracker" });
+}
+
 describe("brief duplicates", () => {
   test("selectDuplicateCandidates keeps all statuses by default and applies --status and --since filters", () => {
     const items: PmItem[] = [
@@ -2802,10 +2769,7 @@ describe("brief duplicates", () => {
   });
 
   test("exact-title pair is reported with the exact_title reason", () => {
-    const items: PmItem[] = [
-      dupItem("pm-a", { title: "Fix flaky auth test" }),
-      dupItem("pm-b", { title: "Fix flaky auth test" }),
-    ];
+    const items = sameTitlePair();
     const matches = new Map<string, SimilarItemMatch[]>([
       ["pm-a", [match("pm-b", 1, "exact_title")]],
     ]);
@@ -2830,10 +2794,7 @@ describe("brief duplicates", () => {
   });
 
   test("pair collapsing: A~B and B~A collapse to one pair keyed on the sorted id pair", () => {
-    const items: PmItem[] = [
-      dupItem("pm-a", { title: "Fix flaky auth test" }),
-      dupItem("pm-b", { title: "Fix flaky auth test" }),
-    ];
+    const items = sameTitlePair();
     // Both directions report a match; the lower score should be overridden by the higher.
     const matches = new Map<string, SimilarItemMatch[]>([
       ["pm-a", [match("pm-b", 0.5, "title_token_jaccard")]],
@@ -2847,10 +2808,7 @@ describe("brief duplicates", () => {
 
   test("ranking is by score descending then pair id for stable output", () => {
     const items: PmItem[] = [
-      dupItem("pm-a", { title: "x" }),
-      dupItem("pm-b", { title: "x" }),
-      dupItem("pm-c", { title: "y" }),
-      dupItem("pm-d", { title: "y" }),
+      ...twoDuplicatePairs(),
     ];
     const matches = new Map<string, SimilarItemMatch[]>([
       ["pm-a", [match("pm-b", 0.7)]],
@@ -2915,10 +2873,7 @@ describe("brief duplicates", () => {
 
   test("--limit truncates the ranked pair list", () => {
     const items: PmItem[] = [
-      dupItem("pm-a", { title: "x" }),
-      dupItem("pm-b", { title: "x" }),
-      dupItem("pm-c", { title: "y" }),
-      dupItem("pm-d", { title: "y" }),
+      ...twoDuplicatePairs(),
       dupItem("pm-e", { title: "z" }),
       dupItem("pm-f", { title: "z" }),
     ];
@@ -3033,19 +2988,13 @@ describe("brief duplicates", () => {
   });
 
   test("command run rejects an out-of-range --threshold before touching the tracker", async () => {
-    const { commands } = await activateBrief();
-    const run = (options: Record<string, unknown>) =>
-      runRegisteredCommandForTest(commands, { command: "brief duplicates", options, pmRoot: "/nonexistent-tracker" });
-    await assert.rejects(() => run({ threshold: "1.5" }), /between 0 and 1/);
-    await assert.rejects(() => run({ threshold: "-0.2" }), /between 0 and 1/);
-    await assert.rejects(() => run({ threshold: "abc" }), /between 0 and 1/);
+    await assert.rejects(() => runDuplicateOptions({ threshold: "1.5" }), /between 0 and 1/);
+    await assert.rejects(() => runDuplicateOptions({ threshold: "-0.2" }), /between 0 and 1/);
+    await assert.rejects(() => runDuplicateOptions({ threshold: "abc" }), /between 0 and 1/);
   });
 
   test("command run rejects a non-ISO --since before touching the tracker", async () => {
-    const { commands } = await activateBrief();
-    const run = (options: Record<string, unknown>) =>
-      runRegisteredCommandForTest(commands, { command: "brief duplicates", options, pmRoot: "/nonexistent-tracker" });
-    await assert.rejects(() => run({ since: "7d" }), /ISO 8601 timestamp/);
+    await assert.rejects(() => runDuplicateOptions({ since: "7d" }), /ISO 8601 timestamp/);
   });
 
   test("buildDuplicateSweep reports truncation instead of hiding it", () => {
@@ -3153,10 +3102,7 @@ describe("brief duplicates", () => {
   });
 
   test("command run rejects an invalid --format", async () => {
-    const { commands } = await activateBrief();
-    const run = (options: Record<string, unknown>) =>
-      runRegisteredCommandForTest(commands, { command: "brief duplicates", options, pmRoot: "/nonexistent-tracker" });
-    await assert.rejects(() => run({ format: "yaml" }), /--format must be text, json, or markdown/);
+    await assert.rejects(() => runDuplicateOptions({ format: "yaml" }), /--format must be text, json, or markdown/);
   });
 });
 
@@ -3628,38 +3574,27 @@ describe("brief governance", () => {
 // brief governance end-to-end — real pm workspace with seeded findings
 // ---------------------------------------------------------------------------
 
+/** Skip guard shared by every real-merge E2E test: a missing pm is a real skip. */
+function pmOnPath(pmBin: string): boolean {
+  try {
+    return spawnSync(pmBin, ["--version"], { stdio: "pipe", encoding: "utf-8" }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
 describe("brief governance end-to-end", () => {
   test("integration: real pm workspace with duplicates, stale in-progress, and a secret", async (t) => {
     const pmBin = process.env.PM_BIN ?? INSTALLED_PM_BIN;
 
-    let pmAvailable = false;
-    try {
-      const r = spawnSync(pmBin, ["--version"], { stdio: "pipe", encoding: "utf-8" });
-      pmAvailable = r.status === 0;
-    } catch {
-      pmAvailable = false;
-    }
-    if (!pmAvailable) {
-      t.skip("pm not on PATH");
-      return;
-    }
+    if (!pmOnPath(pmBin)) { t.skip("pm not on PATH"); return; }
 
     const tmpDir = await mkdtemp(join(tmpdir(), "pm-gov-e2e-"));
     try {
-      const git = (args: string[]) => {
-        const r = spawnSync("git", args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 });
-        if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
-        return r.stdout.trim();
-      };
-      const pm = (args: string[]) => {
-        const r = spawnSync(pmBin, args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 });
-        if (r.status !== 0) throw new Error(`pm ${args.join(" ")} failed: ${r.stderr}`);
-        return r.stdout.trim();
-      };
+      const git = fixtureCommand(tmpDir, "git", "git", [], 64 * 1024 * 1024);
+      const pm = fixtureCommand(tmpDir, pmBin, "pm", [], 64 * 1024 * 1024);
 
-      git(["init"]);
-      git(["config", "user.email", "test@test.com"]);
-      git(["config", "user.name", "Test"]);
+      initGitFixture(git, "test@test.com", "Test");
       const pmPath = join(tmpDir, ".agents", "pm");
       pm(["init", "--pm-path", pmPath]);
 
@@ -3873,26 +3808,12 @@ describe("brief since author filtering", () => {
   test("integration: --by filters the delta, global --author does not", async (t) => {
     const pmBin = process.env.PM_BIN ?? INSTALLED_PM_BIN;
 
-    let pmAvailable = false;
-    try {
-      const r = spawnSync(pmBin, ["--version"], { stdio: "pipe", encoding: "utf-8" });
-      pmAvailable = r.status === 0;
-    } catch {
-      pmAvailable = false;
-    }
-    if (!pmAvailable) {
-      t.skip("pm not on PATH");
-      return;
-    }
+    if (!pmOnPath(pmBin)) { t.skip("pm not on PATH"); return; }
 
     const tmpDir = await mkdtemp(join(tmpdir(), "pm-brief-by-test-"));
     const previousCwd = process.cwd();
     try {
-      const pm = (args: string[]) => {
-        const r = spawnSync(pmBin, args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 });
-        if (r.status !== 0) throw new Error(`pm ${args.join(" ")} failed: ${r.stderr}`);
-        return r.stdout.trim();
-      };
+      const pm = fixtureCommand(tmpDir, pmBin, "pm", [], 64 * 1024 * 1024);
       const pmPath = join(tmpDir, ".agents", "pm");
       pm(["init", "--pm-path", pmPath]);
       pm(["--pm-path", pmPath, "--author", "agent-alpha", "create", "Task", "--title", "Alpha work item", "--json"]);
@@ -3958,6 +3879,14 @@ function mergeSummary(overrides: Partial<MergeDecisionsSummary> = {}): MergeDeci
   };
 }
 
+/** Render merge decisions against a deterministic single-item brief. */
+function singleItemMergeBrief(mergeDecisions: MergeDecisionsSummary | undefined): AgentBrief {
+  return buildBrief(
+    [{ id: "pm-a", title: "Task A", type: "Task", status: "open", created_at: "2026-07-20T00:00:00Z", updated_at: "2026-07-20T00:00:00Z" }],
+    { mergeDecisions, generatedAt: "2026-07-27T12:00:00Z", pmRoot: ".agents/pm", pmVersion: "test" },
+  );
+}
+
 describe("brief merge-decisions (unit)", () => {
   test("mergeDecisionsIsEmpty returns true for undefined and empty receipts", () => {
     assert.equal(mergeDecisionsIsEmpty(undefined), true);
@@ -3967,10 +3896,7 @@ describe("brief merge-decisions (unit)", () => {
   });
 
   test("buildBrief includes the mergeDecisions section when provided and non-empty", () => {
-    const items: PmItem[] = [
-      { id: "pm-a", title: "Task A", type: "Task", status: "open", created_at: "2026-07-20T00:00:00Z", updated_at: "2026-07-20T00:00:00Z" },
-    ];
-    const brief = buildBrief(items, { mergeDecisions: mergeSummary(), generatedAt: "2026-07-27T12:00:00Z", pmRoot: ".agents/pm", pmVersion: "test" });
+    const brief = singleItemMergeBrief(mergeSummary());
     assert.ok(brief.mergeDecisions, "mergeDecisions section should be present");
     assert.equal(brief.mergeDecisions!.pendingCount, 1);
     assert.equal(brief.mergeDecisions!.receipts[0]!.itemId, "pm-a");
@@ -4044,10 +3970,7 @@ describe("brief merge-decisions (unit)", () => {
   });
 
   test("a clean workspace renders no merge-decision noise in any format", () => {
-    const items: PmItem[] = [
-      { id: "pm-a", title: "Task A", type: "Task", status: "open", created_at: "2026-07-20T00:00:00Z", updated_at: "2026-07-20T00:00:00Z" },
-    ];
-    const brief = buildBrief(items, { mergeDecisions: undefined, generatedAt: "2026-07-27T12:00:00Z", pmRoot: ".agents/pm", pmVersion: "test" });
+    const brief = singleItemMergeBrief(undefined);
     for (const item of [...brief.next, ...brief.focus]) assert.equal(item.mergeCompromised, undefined);
     for (const output of [renderMarkdownBrief(brief), renderSlackBrief(brief), renderAgentPrompt(brief)]) {
       assert.doesNotMatch(output, /Pending Merge Decisions/);
@@ -4058,9 +3981,7 @@ describe("brief merge-decisions (unit)", () => {
 
   test("buildDivergence surfaces merge decisions and recommends `pm merge reconcile` even for a clean divergence", () => {
     const base = {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test",
-      fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture(),
     };
     // A pending receipt can linger even when the diverged branches touched
     // disjoint items (clean verdict). The pre-existing both-sided reconcile
@@ -4080,18 +4001,16 @@ describe("brief merge-decisions (unit)", () => {
 
   test("buildDivergence renders the merge-decisions section only when receipts are present", () => {
     const base = {
-      base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-      workspace: ".agents/pm", pmVersion: "test",
-      fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+      ...divergenceFixture(),
     };
     // A real field-collision so the divergence is `review-required` and the
     // renderers do not short-circuit on the clean verdict, which would skip
     // the merge section before it could be asserted.
     const collisionItem = classifyItemDivergence({
       id: "pm-coll",
-      ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" })], itemPresent: true },
-      base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "closed" }], { afterHash: "b1" })], itemPresent: true, malformedLines: 0 },
-      head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true, malformedLines: 0 },
+      ancestor: divSide(true, divAncestor(true)),
+      base: { ...divSide(true, divAncestor(true), divUpdate("base", "/metadata/status", "closed")), malformedLines: 0 },
+      head: { ...divSide(true, divAncestor(true), divUpdate("head", "/metadata/status", "in_progress")), malformedLines: 0 },
     });
     assert.equal(collisionItem.kind, "field-collision");
 
@@ -4115,15 +4034,36 @@ describe("brief merge-decisions (unit)", () => {
 // brief merge-decisions end-to-end — real conflicting git merge
 // ---------------------------------------------------------------------------
 
+/** Seed one committed item without making any merge decisions. */
+function seedSoloMergeFixture(tmpDir: string, pmBin: string): string {
+  const git = fixtureCommand(tmpDir, "git", "git");
+  const pm = fixtureCommand(tmpDir, pmBin, "pm");
+  const pmPath = join(tmpDir, ".agents", "pm");
+  initGitFixture(git, "t@t.t", "t");
+  pm(["init", "--pm-path", pmPath]);
+  pm(["--pm-path", pmPath, "create", "--title", "Solo item", "--type", "Task", "--author", "agent-a", "--json"]);
+  git(["add", "--", ".agents/pm"]); git(["commit", "-m", "base"]);
+  return pmPath;
+}
+
+/** Read the registered brief's default and JSON views for receipt-store controls. */
+async function invokeQuietBrief(tmpDir: string) {
+  const { commands } = await activateBrief();
+  process.chdir(tmpDir);
+  const run = async (options: Record<string, unknown>) => (await runRegisteredCommandForTest(commands, {
+    command: "brief", options, pmRoot: ".agents/pm",
+  })).result as { pmBriefRendered?: boolean; output?: string };
+  return run;
+}
+
+/** Read JSON from the real brief command and preserve the no-receipts assertion message. */
+async function assertNoMergeJson(run: Awaited<ReturnType<typeof invokeQuietBrief>>, message: string): Promise<void> {
+  const { output } = await run({ json: true });
+  const brief = JSON.parse(String(output)) as { mergeDecisions?: unknown };
+  assert.equal(brief.mergeDecisions, undefined, message);
+}
+
 describe("brief merge-decisions end-to-end", () => {
-  /** Skip guard shared by every real-merge E2E test: a missing pm is a real skip. */
-  function pmOnPath(pmBin: string): boolean {
-    try {
-      return spawnSync(pmBin, ["--version"], { stdio: "pipe", encoding: "utf-8" }).status === 0;
-    } catch {
-      return false;
-    }
-  }
 
   /**
    * Build a real two-branch conflicting merge in a temp git repo. The base item
@@ -4136,12 +4076,10 @@ describe("brief merge-decisions end-to-end", () => {
    * real registered `brief`/`brief diverge` commands and assert against reality.
    */
   async function buildConflictingMerge(tmpDir: string, pmBin: string, override: { aDesc: string; bDesc: string; incomingNewer?: boolean }): Promise<string> {
-    const git = (args: string[]) => { const r = spawnSync("git", args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
-    const pm = (args: string[]) => { const r = spawnSync(pmBin, args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`pm ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
+    const git = fixtureCommand(tmpDir, "git", "git", [], 64 * 1024 * 1024);
+    const pm = fixtureCommand(tmpDir, pmBin, "pm", [], 64 * 1024 * 1024);
     const pmPath = join(tmpDir, ".agents", "pm");
-    git(["init"]);
-    git(["config", "user.email", "t@t.t"]);
-    git(["config", "user.name", "t"]);
+    initGitFixture(git, "t@t.t", "t");
     pm(["init", "--pm-path", pmPath]);
     pm(["merge", "install", "--pm-path", pmPath]);
     const createOut = JSON.parse(pm(["--pm-path", pmPath, "create", "--title", "Shared item", "--type", "Task", "--author", "agent-a", "--json"])) as { id?: string; item?: { id?: string } };
@@ -4289,26 +4227,17 @@ describe("brief merge-decisions end-to-end", () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "pm-merge-quiet-"));
     const previousCwd = process.cwd();
     try {
-      const git = (args: string[]) => { const r = spawnSync("git", args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8" }); if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
-      const pm = (args: string[]) => { const r = spawnSync(pmBin, args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8" }); if (r.status !== 0) throw new Error(`pm ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
-      const pmPath = join(tmpDir, ".agents", "pm");
-      git(["init"]); git(["config", "user.email", "t@t.t"]); git(["config", "user.name", "t"]);
-      pm(["init", "--pm-path", pmPath]);
-      pm(["--pm-path", pmPath, "create", "--title", "Solo item", "--type", "Task", "--author", "agent-a", "--json"]);
-      git(["add", "-A"]); git(["commit", "-m", "base"]);
+      const pmPath = seedSoloMergeFixture(tmpDir, pmBin);
 
       // No conflicting merge ever happens — collectPendingMergeDecisions stays silent.
       assert.equal(await collectPendingMergeDecisions(pmPath), undefined);
 
-      const { commands } = await activateBrief();
-      process.chdir(tmpDir);
-      const briefMd = (await runRegisteredCommandForTest(commands, { command: "brief", options: {}, pmRoot: ".agents/pm" })).result as { pmBriefRendered?: boolean; output?: string };
+      const run = await invokeQuietBrief(tmpDir);
+      const briefMd = await run({});
       const md = String(briefMd.output);
       assert.doesNotMatch(md, /Pending Merge Decisions/);
       assert.doesNotMatch(md, /⚠ merge/);
-      const briefJson = (await runRegisteredCommandForTest(commands, { command: "brief", options: { json: true }, pmRoot: ".agents/pm" })).result as { pmBriefRendered?: boolean; output?: string };
-      const brief = JSON.parse(String(briefJson.output)) as { mergeDecisions?: unknown };
-      assert.equal(brief.mergeDecisions, undefined, "the quiet path must add no mergeDecisions section");
+      await assertNoMergeJson(run, "the quiet path must add no mergeDecisions section");
     } finally {
       process.chdir(previousCwd);
       await rm(tmpDir, { recursive: true, force: true });
@@ -4322,13 +4251,7 @@ describe("brief merge-decisions end-to-end", () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "pm-merge-corrupt-"));
     const previousCwd = process.cwd();
     try {
-      const git = (args: string[]) => { const r = spawnSync("git", args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8" }); if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
-      const pm = (args: string[]) => { const r = spawnSync(pmBin, args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8" }); if (r.status !== 0) throw new Error(`pm ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
-      const pmPath = join(tmpDir, ".agents", "pm");
-      git(["init"]); git(["config", "user.email", "t@t.t"]); git(["config", "user.name", "t"]);
-      pm(["init", "--pm-path", pmPath]);
-      pm(["--pm-path", pmPath, "create", "--title", "Solo item", "--type", "Task", "--author", "agent-a", "--json"]);
-      git(["add", "-A"]); git(["commit", "-m", "base"]);
+      const pmPath = seedSoloMergeFixture(tmpDir, pmBin);
 
       // Two structurally valid but incomplete pending receipts. Two, not one,
       // because of the SDK's ORIGINAL behaviour (<=2026.8.12): it pushed both
@@ -4376,16 +4299,13 @@ describe("brief merge-decisions end-to-end", () => {
 
       // The registered `brief` command must still succeed and simply omit the
       // pending-decisions section in every format.
-      const { commands } = await activateBrief();
-      process.chdir(tmpDir);
-      const briefMd = (await runRegisteredCommandForTest(commands, { command: "brief", options: {}, pmRoot: ".agents/pm" })).result as { pmBriefRendered?: boolean; output?: string };
+      const run = await invokeQuietBrief(tmpDir);
+      const briefMd = await run({});
       assert.equal(briefMd.pmBriefRendered, true, "the brief must render despite the broken receipt store");
       const md = String(briefMd.output);
       assert.doesNotMatch(md, /Pending Merge Decisions/);
       assert.doesNotMatch(md, /⚠ merge/);
-      const briefJson = (await runRegisteredCommandForTest(commands, { command: "brief", options: { json: true }, pmRoot: ".agents/pm" })).result as { pmBriefRendered?: boolean; output?: string };
-      const brief = JSON.parse(String(briefJson.output)) as { mergeDecisions?: unknown };
-      assert.equal(brief.mergeDecisions, undefined, "a broken receipt store must add no mergeDecisions section");
+      await assertNoMergeJson(run, "a broken receipt store must add no mergeDecisions section");
     } finally {
       process.chdir(previousCwd);
       await rm(tmpDir, { recursive: true, force: true });
@@ -4620,17 +4540,8 @@ describe("registered command acceptance matrix", () => {
 test("detectDefaultBase follows origin HEAD and falls back to local main", async () => {
   const tmpDir = await mkdtemp(join(tmpdir(), "pm-brief-default-base-"));
   try {
-    const git = (args: string[]): string => {
-      const result = spawnSync("git", args, { cwd: tmpDir, encoding: "utf8" });
-      assert.equal(result.status, 0, result.stderr);
-      return result.stdout.trim();
-    };
-    git(["init", "--initial-branch=main"]);
-    git(["config", "user.email", "test@example.invalid"]);
-    git(["config", "user.name", "pm-brief test"]);
-    await writeFile(join(tmpDir, "README.md"), "fixture\n");
-    git(["add", "README.md"]);
-    git(["commit", "-m", "fixture"]);
+    const git = assertFixtureCommand(tmpDir, "git");
+    await seedGitFixture(tmpDir, git);
     assert.equal(detectDefaultBase(tmpDir), "main");
 
     git(["branch", "trunk"]);
@@ -4657,20 +4568,14 @@ test("detectDefaultBase follows origin HEAD and falls back to local main", async
 
 describe("clean divergence still reports pending merge decisions", () => {
   const base = {
-    base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-    workspace: ".agents/pm", pmVersion: "test",
-    fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+    ...divergenceFixture(),
   };
 
   test("markdown, text and slack all surface the discarded value and the reconcile command", () => {
     const withReceipts = buildDivergence([], { ...base, mergeDecisions: mergeSummary() });
     assert.equal(withReceipts.verdict, "clean", "the fixture must be a clean divergence");
 
-    const rendered = {
-      markdown: renderMarkdownDivergence(withReceipts),
-      text: renderTextDivergence(withReceipts),
-      slack: renderSlackDivergence(withReceipts),
-    };
+    const rendered = allDivergenceViews(withReceipts);
     for (const [format, output] of Object.entries(rendered)) {
       assert.match(output, /No pm item divergence/, `${format}: the clean verdict is still stated`);
       assert.match(output, /pm-a/, `${format}: the affected item id must be reported`);
@@ -4681,11 +4586,7 @@ describe("clean divergence still reports pending merge decisions", () => {
 
   test("a clean divergence with NO receipts stays completely quiet in every renderer", () => {
     const clean = buildDivergence([], { ...base, mergeDecisions: mergeSummary({ pendingCount: 0, receipts: [] }) });
-    for (const [format, output] of Object.entries({
-      markdown: renderMarkdownDivergence(clean),
-      text: renderTextDivergence(clean),
-      slack: renderSlackDivergence(clean),
-    })) {
+    for (const [format, output] of Object.entries(allDivergenceViews(clean))) {
       assert.doesNotMatch(output, /Pending merge decisions/i, `${format}: no receipts must add no section`);
       assert.doesNotMatch(output, /⚠/, `${format}: no receipts must add no warning glyph`);
     }
@@ -4705,9 +4606,7 @@ describe("clean divergence still reports pending merge decisions", () => {
 
 describe("merge-decision display cap is disclosed", () => {
   const base = {
-    base: "main", head: "feat/x", baseSha: "s1", headSha: "s2", ancestorSha: "s0",
-    workspace: ".agents/pm", pmVersion: "test",
-    fence: { attributesInstalled: true, driversConfigured: true, ok: true, missing: [] },
+    ...divergenceFixture(),
   };
   // 12 pending, only 10 renderable — mirrors what collectPendingMergeDecisions
   // produces when a merge discards more than the cap.
@@ -4715,21 +4614,20 @@ describe("merge-decision display cap is disclosed", () => {
 
   test("every clean-divergence renderer names the omitted receipts", () => {
     const summary = buildDivergence([], { ...base, mergeDecisions: overCap });
-    for (const [format, output] of Object.entries({
-      markdown: renderMarkdownDivergence(summary),
-      text: renderTextDivergence(summary),
-      slack: renderSlackDivergence(summary),
-    })) {
+    for (const [format, output] of Object.entries(allDivergenceViews(summary))) {
       assert.match(output, /11 further pending decision\(s\) not shown/, `${format}: the omitted count must be stated`);
       assert.match(output, /pm merge report/, `${format}: must point at the command that lists them all`);
     }
   });
 
-  test("the brief's markdown and slack sections disclose the omitted count", () => {
-    const brief = buildBrief(
+  /** Build a fresh brief whose merge decision count exceeds the display cap. */
+  const overCapBrief = () => buildBrief(
       [{ id: "pm-a", type: "Task", status: "open", title: "Shared", priority: 2 } as never],
       { mergeDecisions: overCap, generatedAt: "2026-07-27T12:00:00Z", pmRoot: ".agents/pm", pmVersion: "test" },
     );
+
+  test("the brief's markdown and slack sections disclose the omitted count", () => {
+    const brief = overCapBrief();
     // These two sections already disclosed the remainder as `(+N more)` before this
     // change; the assertion pins that contract rather than the newer wording, since
     // what matters is that the true count is never hidden.
@@ -4739,10 +4637,7 @@ describe("merge-decision display cap is disclosed", () => {
   });
 
   test("the agent-prompt section names the omitted receipts", () => {
-    const brief = buildBrief(
-      [{ id: "pm-a", type: "Task", status: "open", title: "Shared", priority: 2 } as never],
-      { mergeDecisions: overCap, generatedAt: "2026-07-27T12:00:00Z", pmRoot: ".agents/pm", pmVersion: "test" },
-    );
+    const brief = overCapBrief();
     // This path (used by `brief prompt` and the clean-divergence markdown) had NO
     // disclosure before this change — it iterated the capped list only.
     assert.match(renderAgentPrompt(brief), /11 further pending decision\(s\) not shown/);
@@ -4756,19 +4651,10 @@ describe("merge-decision display cap is disclosed", () => {
     // Greptile's T-Rex reproduced it: 12 pending, 10 rendered, 2 unaccounted for.
     // A real field collision, built the same way the divergence tests above do, so
     // buildDivergence classifies it review-required rather than clean.
-    const collided = classifyItemDivergence({
-      id: "pm-coll",
-      ancestor: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" })], itemPresent: true },
-      base: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T01:00:00Z", [{ op: "replace", path: "/metadata/status", value: "closed" }], { afterHash: "b1" })], itemPresent: true },
-      head: { events: [divEvent("create", "2026-07-19T00:00:00Z", [{ op: "add", path: "/metadata/status", value: "open" }], { afterHash: "a0" }), divEvent("update", "2026-07-20T02:00:00Z", [{ op: "replace", path: "/metadata/status", value: "in_progress" }], { afterHash: "h1" })], itemPresent: true },
-    });
+    const collided = collisionFixture();
     const summary = buildDivergence([collided], { ...base, mergeDecisions: overCap });
     assert.notEqual(summary.verdict, "clean", "the fixture must exercise the NON-clean path");
-    for (const [format, output] of Object.entries({
-      markdown: renderMarkdownDivergence(summary),
-      text: renderTextDivergence(summary),
-      slack: renderSlackDivergence(summary),
-    })) {
+    for (const [format, output] of Object.entries(allDivergenceViews(summary))) {
       const disclosesCount = /11 further pending decision\(s\) not shown/.test(output) || /\(\+11 more\)/.test(output);
       assert.ok(disclosesCount, `${format}: a non-clean divergence must still disclose the 11 omitted receipts`);
     }
@@ -4776,7 +4662,7 @@ describe("merge-decision display cap is disclosed", () => {
 
   test("nothing is claimed omitted when the cap is not exceeded", () => {
     const summary = buildDivergence([], { ...base, mergeDecisions: mergeSummary() });
-    for (const output of [renderMarkdownDivergence(summary), renderTextDivergence(summary), renderSlackDivergence(summary)]) {
+    for (const output of Object.values(allDivergenceViews(summary))) {
       assert.doesNotMatch(output, /further pending decision/, "an uncapped list must not claim omissions");
     }
   });

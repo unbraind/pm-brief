@@ -1,20 +1,11 @@
 /** Measure action previews on an explicitly supplied public, non-git tracker copy. */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { chmod, readdir, readFile } from "node:fs/promises";
+import { fingerprint } from "./tracker-fingerprint.ts";
+import { chmod, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PmClient, certifyCompleteListResult, estimatePmOutputTokens } from "@unbrained/pm-cli/sdk";
 import { buildActionPrerequisiteBrief } from "../action.ts";
 
-/** Hash exact files and relative identities; never emit tracker content or host paths. */
-async function fingerprint(directory: string): Promise<string> {
-  const hash = createHash("sha256");
-  for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
-    hash.update(entry.name); const path = join(directory, entry.name);
-    hash.update(entry.isDirectory() ? await fingerprint(path) : await readFile(path));
-  }
-  return hash.digest("hex");
-}
 /** Make only the caller-supplied disposable copy physically read-only during measurement. */
 async function permissions(directory: string, writable: boolean): Promise<void> {
   if (writable) await chmod(directory, 0o700);

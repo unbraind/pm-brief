@@ -108,6 +108,21 @@ function run(command: string, args: string[], cwd: string, allowFailure = false,
   return result;
 }
 
+/** Run a packed action preview for either native output encoding. */
+function previewPackedAction(scenario: AcceptanceScenario, cwd: string, format: string, command: string, target: string): SpawnSyncReturns<string> {
+  const request = { actor: "packed-next", ...(command === "close" ? {
+    input: { reason: "Reviewed", resolution: "Resolved", expectedResult: "Expected", actualResult: "Observed" },
+  } : {}) };
+  return runPm(scenario, cwd, [...(format === "json" ? ["--json"] : []), "brief", "action", command, target, "--request", JSON.stringify(request)]);
+}
+
+/** Require native admission in both output encodings, preserving the scenario-specific diagnosis. */
+function assertPackedPreviewReady(result: SpawnSyncReturns<string>, format: string, failure: string): void {
+  if (result.stderr || (format === "json" ? !(JSON.parse(result.stdout) as ActionPrerequisiteBrief).ready : !/ready: true/.test(result.stdout))) {
+    throw new Error(failure);
+  }
+}
+
 /** Invoke the scenario-local pm binary through npx or bunx, proving both
  * user-facing launchers resolve the installed CLI and extension graph.
  *
@@ -281,8 +296,8 @@ try {
         if (!closeImported.committed) throw new Error(`${scenario.name} independent close import failed`);
         const closeBefore = runPm(scenario, scenarioRoot, ["--json", "get", closeId, "--full"]).stdout;
         for (const format of ["json", "toon"]) {
-          const result = runPm(scenario, scenarioRoot, [...(format === "json" ? ["--json"] : []), "brief", "action", "close", closeId, "--request", JSON.stringify({ actor: "packed-next", input: { reason: "Reviewed", resolution: "Resolved", expectedResult: "Expected", actualResult: "Observed" } })]);
-          if (result.stderr || (format === "json" ? !(JSON.parse(result.stdout) as ActionPrerequisiteBrief).ready : !/ready: true/.test(result.stdout))) throw new Error(`${scenario.name} independent close preview disagreed with native admission`);
+          const result = previewPackedAction(scenario, scenarioRoot, format, "close", closeId);
+          assertPackedPreviewReady(result, format, `${scenario.name} independent close preview disagreed with native admission`);
         }
         if (runPm(scenario, scenarioRoot, ["--json", "get", closeId, "--full"]).stdout !== closeBefore) throw new Error(`${scenario.name} independent close preview mutated state`);
         const staleClose = (await actionClient.get(closeId, { full: true })).item;
@@ -293,9 +308,8 @@ try {
       for (const target of targets) {
         const before = runPm(scenario, scenarioRoot, ["--json", "get", target, "--full"]).stdout;
         for (const command of (type === "Task" ? ["start-task", "close"] : ["start-task"])) for (const format of ["json", "toon"]) {
-          const request = { actor: "packed-next", ...(command === "close" ? { input: { reason: "Reviewed", resolution: "Resolved", expectedResult: "Expected", actualResult: "Observed" } } : {}) };
-          const result = runPm(scenario, scenarioRoot, [...(format === "json" ? ["--json"] : []), "brief", "action", command, target, "--request", JSON.stringify(request)]);
-          if (result.stderr || (format === "json" ? !(JSON.parse(result.stdout) as ActionPrerequisiteBrief).ready : !/ready: true/.test(result.stdout))) throw new Error(`${scenario.name} explicit start preview disagreed with native admission`);
+          const result = previewPackedAction(scenario, scenarioRoot, format, command, target);
+          assertPackedPreviewReady(result, format, `${scenario.name} explicit start preview disagreed with native admission`);
         }
         if (runPm(scenario, scenarioRoot, ["--json", "get", target, "--full"]).stdout !== before) throw new Error(`${scenario.name} explicit start preview mutated state`);
         runPm(scenario, scenarioRoot, ["--json", "--author", "packed-next", "start-task", target]);
@@ -325,9 +339,8 @@ try {
     await actionClient.config("project", "set", "governance_workflow_enforcement", "warn");
     const severityBefore = runPm(scenario, scenarioRoot, ["--json", "get", fixtureId, "--full"]).stdout;
     for (const command of ["start-task", "close"]) for (const format of ["json", "toon"]) {
-      const request = { actor: "packed-next", ...(command === "close" ? { input: { reason: "Reviewed", resolution: "Resolved", expectedResult: "Expected", actualResult: "Observed" } } : {}) };
-      const result = runPm(scenario, scenarioRoot, [...(format === "json" ? ["--json"] : []), "brief", "action", command, fixtureId, "--request", JSON.stringify(request)]);
-      if (result.stderr || (format === "json" ? !(JSON.parse(result.stdout) as ActionPrerequisiteBrief).ready : !/ready: true/.test(result.stdout))) throw new Error(`${scenario.name} advisory findings became mandatory prerequisites`);
+      const result = previewPackedAction(scenario, scenarioRoot, format, command, fixtureId);
+      assertPackedPreviewReady(result, format, `${scenario.name} advisory findings became mandatory prerequisites`);
       if (format === "json" && !(JSON.parse(result.stdout) as ActionPrerequisiteBrief).checklist.some(row => row.blocking === false && row.effect === "advise")) throw new Error(`${scenario.name} advisory severity was lost`);
     }
     if (runPm(scenario, scenarioRoot, ["--json", "get", fixtureId, "--full"]).stdout !== severityBefore) throw new Error(`${scenario.name} advisory preview mutated state`);

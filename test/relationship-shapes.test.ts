@@ -1,9 +1,8 @@
+import { nativeWorkspace } from "./support/native-workspace.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
 import test from "node:test";
-import { PmClient, certifyCompleteListResult, locateItem, readLocatedItem, serializeItemDocument, type Dependency } from "@unbrained/pm-cli/sdk";
+import { certifyCompleteListResult, locateItem, readLocatedItem, serializeItemDocument, type Dependency } from "@unbrained/pm-cli/sdk";
 import { buildBrief, explainNextItems, selectNextItems, summarizeRisks } from "../index.ts";
 
 type SymbolId = "a" | "b" | "missing";
@@ -39,11 +38,7 @@ for (const kind of ["blocks", "blocked_by", "parent", "related", "depends_on"] a
   for (const sourceKind of [undefined, "local", "global", "external"] as const) {
     for (const shape of shapes) {
       test(`SDK relationship matrix: ${kind}/${sourceKind ?? "implicit-local"}/${shape.name}`, async (t) => {
-        const workspace = await mkdtemp(join(tmpdir(), "brief-shapes-"));
-        t.after(() => rm(workspace, { recursive: true, force: true }));
-        const pmRoot = join(workspace, ".agents/pm");
-        const client = new PmClient({ cwd: workspace, pmRoot, noExtensions: true, author: "fixture" });
-        await client.init("fixture", { defaults: true, agentGuidance: "skip", mergeFence: false });
+        const { pmRoot, client } = await nativeWorkspace(t, "brief-shapes-", "fixture", true);
         const a = (await client.create({ type: "Task", title: "Source" })).item.id;
         const b = shape.present ? (await client.create({ type: "Task", title: "Target", ...(shape.terminal ? { status: "closed", closeReason: "Complete" } : {}) })).item.id : "fixture-absent";
         const ids = { a, b, missing: "fixture-missing" };
@@ -89,11 +84,7 @@ for (const kind of ["blocks", "blocked_by", "parent", "related", "depends_on"] a
 
 for (const kind of ["blocks", "blocked_by", "parent", "related", "depends_on"] satisfies Kind[]) {
   test(`SDK relationship matrix: ${kind}/URI`, async (t) => {
-    const workspace = await mkdtemp(join(tmpdir(), "brief-uri-"));
-    t.after(() => rm(workspace, { recursive: true, force: true }));
-    const pmRoot = join(workspace, ".agents/pm");
-    const client = new PmClient({ cwd: workspace, pmRoot, noExtensions: true, author: "fixture" });
-    await client.init("fixture", { defaults: true, agentGuidance: "skip", mergeFence: false });
+    const { client } = await nativeWorkspace(t, "brief-uri-", "fixture", true);
     const target = "github:fixture/project#1";
     const source = (await client.create({ type: "Task", title: "Source", dep: [`id=${target},kind=${kind}`], allowUnresolvedDeps: true })).item.id;
     const items = certifyCompleteListResult(await client.listAllComplete({ includeBody: true })).items;
@@ -107,11 +98,7 @@ for (const kind of ["blocks", "blocked_by", "parent", "related", "depends_on"] s
 
 for (const shape of ["local", "duplicate", "collision", "missing", "self", "URI", "sentinel"] as const) {
   test(`SDK relationship matrix: scalar blocked_by/${shape}`, async (t) => {
-    const workspace = await mkdtemp(join(tmpdir(), "brief-scalar-"));
-    t.after(() => rm(workspace, { recursive: true, force: true }));
-    const pmRoot = join(workspace, ".agents/pm");
-    const client = new PmClient({ cwd: workspace, pmRoot, noExtensions: true, author: "fixture" });
-    await client.init("fixture", { defaults: true, agentGuidance: "skip", mergeFence: false });
+    const { pmRoot, client } = await nativeWorkspace(t, "brief-scalar-", "fixture", true);
     const source = (await client.create({ type: "Task", title: "Source" })).item.id;
     const target = (await client.create({ type: "Task", title: "Target" })).item.id;
     const scalar = shape === "self" ? source : shape === "missing" ? "fixture-missing" : shape === "URI" ? "github:fixture/project#1" : shape === "sentinel" ? "no-active-blocker" : target;

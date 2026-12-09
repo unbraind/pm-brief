@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isPlainRequestRecord } from "./request-record.ts";
 import { types as utilTypes } from "node:util";
 import {
   PmClient, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens,
@@ -71,7 +72,7 @@ export const FOLLOW_THROUGH_SCHEMA = {
 function invalid(): never { throw new FollowThroughError("invalid", "Invalid follow-through data", "Use version 1, explicit adopted boolean, 1..128 dense outcome rows with unique ids, expected text (1..16000 characters), observations {item,revision,verdict}, and action ids (at most 32 each); reject unknown keys; tokenBudget must be an integer 1..64000"); }
 /** Read a strict plain own-data object with exactly the allowed keys. */
 function record(value: unknown, required: string[], optional: string[] = []): Record<string, unknown> {
-  if (!value || typeof value !== "object" || utilTypes.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return invalid();
+  if (!isPlainRequestRecord(value)) return invalid();
   const keys = Reflect.ownKeys(value);
   if (keys.some(key => typeof key !== "string" || ![...required, ...optional].includes(key)) || required.some(key => !Object.hasOwn(value, key))) return invalid();
   const result: Record<string, unknown> = Object.create(null);

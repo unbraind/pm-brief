@@ -1,16 +1,18 @@
+import { handoffRefusal } from "./support/refusal.ts";
+import { installBriefFixture } from "./support/native-workspace.ts";
 import { testTime } from "./support/time.ts";
 import { testDepth } from "./support/depth.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { acquireLock, PmClient } from "@unbrained/pm-cli/sdk";
 import type { CommentsCommandOptions, PmReadOutputOptions, PmCompleteListOptions, ListedItem } from "@unbrained/pm-cli/sdk";
-import { acknowledgeHandoff, createHandoff, HandoffError, inspectHandoffRepair, parseHandoffContract, parseHandoffRenewal, parseHandoffResponse, renewHandoff, previewHandoff } from "../index.ts";
+import { acknowledgeHandoff, createHandoff, inspectHandoffRepair, parseHandoffContract, parseHandoffRenewal, parseHandoffResponse, renewHandoff, previewHandoff } from "../index.ts";
 import type { HandoffContract, HandoffOptions, HandoffPacket, HandoffRepair, HandoffRenewal } from "../index.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -28,8 +30,7 @@ function answers(packet: HandoffPacket) {
 function renewal(repair: HandoffRepair): HandoffRenewal {
   return { digest: repair.digest, groups: repair.groups.map(group => ({ id: group.id, target: group.target, questions: Object.fromEntries(group.questions.map(row => [row.id, "  Renewed\r\nunderstanding  "])), assumptions: Object.fromEntries(group.assumptions.map(row => [row.id, "Still unverified"])), evidence: Object.fromEntries(group.requiredEvidence.map(row => [row.id, "Reference checked"])) })) };
 }
-/** Match stable SDK refusal codes while requiring a useful recovery instruction. */
-function refuses(code: string) { return (error: unknown) => { assert.ok(error instanceof HandoffError); assert.equal(error.code, code); assert.ok(error.remedy.length > 15); return true; }; }
+const refuses = (code: string) => handoffRefusal(code, 15);
 /** Vary JSON transport framing independently of embedded user text. */
 function transport(value: unknown, seed: number): unknown { return JSON.parse(JSON.stringify(value, null, seed % 2 ? 2 : undefined).replace(/\n/g, seed % 3 ? "\r\n" : "\n")) as unknown; }
 type ModelSources = readonly [dep: string, first: string, other: string];
@@ -79,9 +80,7 @@ function peerInventory(items: ListedItem[], ids: string[]) {
 before(async () => {
   await client.init("repair", { defaults: true, agentGuidance: "skip", mergeFence: false });
   await mkdir(join(workspace, "bin")); await symlink(process.execPath, join(workspace, "bin", "node"));
-  const extensionRoot = join(pmRoot, "extensions", "pm-brief"); await mkdir(extensionRoot, { recursive: true });
-  for (const name of ["manifest.json", "package.json"]) await cp(join(root, name), join(extensionRoot, name));
-  await cp(join(root, "dist"), join(extensionRoot, "dist"), { recursive: true }); await symlink(join(root, "node_modules"), join(extensionRoot, "node_modules"));
+  await installBriefFixture(pmRoot);
 });
 after(() => rm(workspace, { recursive: true, force: true }));
 
