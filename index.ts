@@ -16,7 +16,7 @@ export type { HandoffCoveredEdge, HandoffCoveredEvidence, HandoffDependencySet, 
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { resolve as pathResolve, relative as pathRelative, sep as pathSep, isAbsolute as pathIsAbsolute } from "node:path";
+import { basename as pathBasename, resolve as pathResolve, relative as pathRelative, sep as pathSep, isAbsolute as pathIsAbsolute } from "node:path";
 import { defineExtension } from "@unbrained/pm-cli/sdk/authoring";
 import type { ExtensionApi, FlagDefinition, ServiceOverrideContext } from "@unbrained/pm-cli/sdk/authoring";
 import { certifyCompleteListResult, findSimilarItems, inspectCompleteListResult } from "@unbrained/pm-cli/sdk";
@@ -160,6 +160,8 @@ export interface BriefOptions {
   nextCount?: number;
   generatedAt?: string;
   pmRoot?: string;
+  /** Portable workspace label for output, separate from the path used for tracker reads. */
+  workspace?: string;
   pmVersion?: string;
   /**
    * Canonical ranked item ids from `pm next` (recommended → ready → blocked).
@@ -1952,7 +1954,7 @@ export function buildBrief(items: PmItem[], options: BriefOptions = {}): AgentBr
   return compactToBudget({
     generatedAt,
     workspace: {
-      root: options.pmRoot ?? ".agents/pm",
+      root: options.workspace ?? options.pmRoot ?? ".agents/pm",
       pmVersion: options.pmVersion ?? "unknown",
       itemCount: items.length,
     },
@@ -3625,6 +3627,20 @@ export function pmRootRelFromCtx(pmRoot: string, repoRoot: string): string {
   return rel.split(pathSep).join("/");
 }
 
+/**
+ * Display the tracker relative to its checkout, or to the invocation directory
+ * without Git. For an external non-Git tracker, share only its directory name.
+ */
+async function portableWorkspaceLabel(pmRoot = ".agents/pm"): Promise<string> {
+  const absoluteRoot = pathResolve(pmRoot);
+  const base = (await findGitWorkspaceRoot(absoluteRoot)) ?? process.cwd();
+  const rel = pathRelative(base, absoluteRoot);
+  if (rel === ".." || rel.startsWith(`..${pathSep}`) || pathIsAbsolute(rel)) {
+    return pathBasename(absoluteRoot) || ".";
+  }
+  return rel.split(pathSep).join("/") || ".";
+}
+
 // ---- event identity + parsing ------------------------------------------------
 
 /**
@@ -4828,6 +4844,7 @@ function registerCommands(api: ExtensionApi): void {
         completedDays: readInt(options, ["completed-days", "completedDays"], 7),
         generatedAt,
         pmRoot: ctx.pm_root,
+        workspace: await portableWorkspaceLabel(ctx.pm_root),
         pmVersion: pmVersion(),
         governance,
         mergeDecisions,
@@ -4883,6 +4900,7 @@ function registerCommands(api: ExtensionApi): void {
         completedDays: readInt(options, ["completed-days", "completedDays"], 7),
         generatedAt,
         pmRoot: ctx.pm_root,
+        workspace: await portableWorkspaceLabel(ctx.pm_root),
         pmVersion: pmVersion(),
         governance,
         mergeDecisions,
@@ -5063,7 +5081,7 @@ function registerCommands(api: ExtensionApi): void {
         until,
         author,
         generatedAt: new Date().toISOString(),
-        workspace,
+        workspace: await portableWorkspaceLabel(workspace),
         pmVersion: pmVersion(),
         maxItems,
         tokenBudget,
@@ -5209,7 +5227,7 @@ function registerCommands(api: ExtensionApi): void {
         headSha,
         ancestorSha,
         ancestorDate,
-        workspace,
+        workspace: pmRootRel,
         pmVersion: pmVersion(),
         generatedAt: new Date().toISOString(),
         fence,

@@ -119,6 +119,10 @@ for the graph-shape matrix.
 - safe suggested pm commands, never auto-applied
 - deterministic token-budget trimming
 
+Exported workspace labels use forward slashes and are relative to the tracker's
+Git checkout. Without Git, briefs use the path relative to the current directory
+or just the tracker's directory name when it is outside that directory.
+
 ## Agent Handoff Prompt
 
 `pm brief prompt` turns the same structured brief into direct next-turn
