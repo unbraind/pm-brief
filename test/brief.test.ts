@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { describe } from "node:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -80,6 +80,7 @@ import extension, {
   type MergeDecisionsSummary,
   type MergeDecisionEntry,
   type AgentBrief,
+  type DeltaSummary,
 } from "../index.ts";
 
 /**
@@ -100,6 +101,9 @@ const MANIFEST_CAPABILITIES: readonly ExtensionCapability[] = (
 const INSTALLED_PM_BIN = fileURLToPath(
   new URL(process.platform === "win32" ? "../node_modules/.bin/pm.cmd" : "../node_modules/.bin/pm", import.meta.url),
 );
+
+/** CLI entry point for fixtures, invoked via Node so it also works on Windows. */
+const INSTALLED_PM_ENTRY = fileURLToPath(new URL("./dist/cli.js", import.meta.resolve("@unbrained/pm-cli/package.json")));
 
 /** Shape of the `brief diverge` command result asserted by the wiring test. */
 interface DivergeCommandResult {
@@ -2490,33 +2494,21 @@ describe("brief diverge / buildDivergence", () => {
 // ---------------------------------------------------------------------------
 
 describe("brief diverge end-to-end", () => {
-  test("integration: real git repo with divergent branches", async (t) => {
-    const pmBin = process.env.PM_BIN ?? INSTALLED_PM_BIN;
-
-    // skip if pm is not on PATH — reported as a real skip, not a silent pass, so a
-    // missing pm shows up as an E2E coverage gap instead of a green no-assertion test
-    let pmAvailable = false;
-    try {
-      const r = spawnSync(pmBin, ["--version"], { stdio: "pipe", encoding: "utf-8" });
-      pmAvailable = r.status === 0;
-    } catch {
-      pmAvailable = false;
-    }
-    if (!pmAvailable) {
-      t.skip("pm not on PATH");
-      return;
-    }
-
-    const tmpDir = await mkdtemp(join(tmpdir(), "pm-diverge-test-"));
+  const cases = [
+    { name: "integration: real git repo with divergent branches", tracker: ".agents/pm", absolute: false },
+    { name: "integration: custom in-repo tracker reported as an absolute SDK path", tracker: "project/tracker", absolute: true },
+  ];
+  for (const { name, tracker, absolute } of cases) test(name, async () => {
+    const tmpDir = await realpath(await mkdtemp(join(tmpdir(), "pm-diverge-test-")));
     try {
       const git = (args: string[]) => { const r = spawnSync("git", args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
-      const pm = (args: string[]) => { const r = spawnSync(pmBin, args, { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`pm ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
+      const pm = (args: string[]) => { const r = spawnSync(process.execPath, [INSTALLED_PM_ENTRY, ...args], { cwd: tmpDir, stdio: "pipe", encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`pm ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
 
       // init repo
       git(["init"]);
       git(["config", "user.email", "test@test.com"]);
       git(["config", "user.name", "Test"]);
-      const pmPath = join(tmpDir, ".agents", "pm");
+      const pmPath = join(tmpDir, tracker);
 
       // init pm tracker
       pm(["init", "--pm-path", pmPath]);
@@ -2525,7 +2517,7 @@ describe("brief diverge end-to-end", () => {
       pm(["--pm-path", pmPath, "create", "Task", "--title", "Item 1", "--author", "agent-a", "--json"]);
       pm(["--pm-path", pmPath, "create", "Task", "--title", "Item 2", "--author", "agent-a", "--json"]);
       pm(["--pm-path", pmPath, "create", "Task", "--title", "Item 3", "--author", "agent-a", "--json"]);
-      git(["add", "-A"]);
+      git(["add", "--", tracker]);
       git(["commit", "-m", "ancestor: 3 items"]);
       const ancestorSha = git(["rev-parse", "HEAD"]);
 
@@ -2542,7 +2534,7 @@ describe("brief diverge end-to-end", () => {
       git(["checkout", "-b", "branch-a"]);
       pm(["--pm-path", pmPath, "update", item1!, "--status", "in_progress", "--author", "agent-a"]);
       pm(["--pm-path", pmPath, "update", item2!, "--priority", "1", "--author", "agent-a"]);
-      git(["add", "-A"]);
+      git(["add", "--", tracker]);
       git(["commit", "-m", "branch-a: item1 status, item2 priority"]);
 
       // Branch B (from ancestor): change item1 status to different value (field-collision),
@@ -2552,7 +2544,7 @@ describe("brief diverge end-to-end", () => {
       pm(["--pm-path", pmPath, "update", item1!, "--status", "blocked", "--author", "agent-b"]);
       pm(["--pm-path", pmPath, "update", item3!, "--title", "Item 3 Renamed", "--author", "agent-b"]);
       pm(["--pm-path", pmPath, "update", item2!, "--assignee", "agent-b", "--author", "agent-b"]);
-      git(["add", "-A"]);
+      git(["add", "--", tracker]);
       git(["commit", "-m", "branch-b: item1 status (collision), item3 title, item2 assignee"]);
 
       // Drive the REAL registered command, not a re-implementation of its pipeline.
@@ -2560,12 +2552,13 @@ describe("brief diverge end-to-end", () => {
       // pmRootRelFromCtx, listChangedPaths, classifyPaths, the check-attr fence probe,
       // renderer selection and --output.
       const { commands } = await activateBrief();
-      const runDiverge = async (options: Record<string, unknown>): Promise<DivergeCommandResult> =>
+      const runDiverge = async (options: Record<string, unknown>, pmRoot: string): Promise<DivergeCommandResult> =>
         (await runRegisteredCommandForTest(commands, {
           command: "brief diverge",
           args: ["branch-b"],
           options,
-          pmRoot: ".agents/pm",
+          global: { json: false },
+          pmRoot,
         })).result as DivergeCommandResult;
 
       // the command resolves the repo from process.cwd(), so run it inside the fixture
@@ -2575,8 +2568,8 @@ describe("brief diverge end-to-end", () => {
       const outFile = join(tmpDir, "diverge.json");
       try {
         process.chdir(tmpDir);
-        jsonResult = await runDiverge({ head: "branch-a", "include-clean": true, format: "json", output: outFile });
-        markdownResult = await runDiverge({ head: "branch-a", "include-clean": true });
+        jsonResult = await runDiverge({ head: "branch-a", "include-clean": true, format: "json", output: outFile }, absolute ? pmPath : tracker);
+        markdownResult = await runDiverge({ head: "branch-a", "include-clean": true }, pmPath);
       } finally {
         process.chdir(previousCwd);
       }
@@ -2587,7 +2580,8 @@ describe("brief diverge end-to-end", () => {
       assert.equal(jsonResult.output, outFile);
       assert.equal(jsonResult.verdict, "review-required");
 
-      const summary = JSON.parse(await readFile(outFile, "utf-8")) as {
+      const json = await readFile(outFile, "utf-8");
+      const summary = JSON.parse(json) as {
         verdict: string;
         workspace: string;
         base: string;
@@ -2600,7 +2594,8 @@ describe("brief diverge end-to-end", () => {
       // ref resolution and workspace wiring came from the command, not the test
       assert.equal(summary.base, "branch-b");
       assert.equal(summary.head, "branch-a");
-      assert.equal(summary.workspace, ".agents/pm");
+      assert.equal(summary.workspace, tracker);
+      assert.ok(!json.includes(JSON.stringify(tmpDir).slice(1, -1)), "exported JSON omits the checkout prefix");
       assert.ok(summary.ancestorSha, "merge base resolved by the command");
 
       const item1Result = summary.items.find((i) => i.id === item1);
@@ -2620,6 +2615,8 @@ describe("brief diverge end-to-end", () => {
       assert.equal(markdownResult.pmBriefRendered, true);
       const markdown = String(markdownResult.output);
       assert.match(markdown, /review-required/);
+      assert.ok(!markdown.includes(tmpDir), "markdown omits the checkout prefix");
+      assert.ok(markdown.includes(`${tracker} · pm `), "markdown uses the same workspace label");
       assert.ok(markdown.includes(item1!), "markdown render names the colliding item");
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
@@ -3792,6 +3789,78 @@ describe("brief governance end-to-end", () => {
       );
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("brief portable workspace exports", () => {
+  test("integration: brief, prompt, and since use checkout-relative labels from a subdirectory", async (t) => {
+    const repo = await realpath(await mkdtemp(join(tmpdir(), "pm-brief-portable-")));
+    const previousCwd = process.cwd();
+    const tracker = "project/tracker";
+    const pmRoot = join(repo, tracker);
+    try {
+      const git = spawnSync("git", ["init", "-q"], { cwd: repo, encoding: "utf-8" });
+      assert.equal(git.status, 0, git.stderr);
+      for (const args of [
+        ["init"],
+        ["create", "Task", "--id", "pm-portable", "--title", "Portable tracker task", "--author", "fixture"],
+      ]) {
+        const result = spawnSync(process.execPath, [INSTALLED_PM_ENTRY, "--pm-path", pmRoot, ...args], { cwd: repo, encoding: "utf-8" });
+        assert.equal(result.status, 0, result.stderr);
+      }
+      const { commands } = await activateBrief();
+      process.chdir(join(repo, "project"));
+      const run = async (command: string, options: Record<string, unknown>, args: string[] = []): Promise<string> => {
+        const outcome = await runRegisteredCommandForTest(commands, { command, options, args, pmRoot });
+        const { output } = outcome.result as { output: string };
+        assert.equal(typeof output, "string");
+        assert.ok(!output.includes(repo), "rendered output omits the checkout prefix");
+        assert.ok(!output.includes(JSON.stringify(repo).slice(1, -1)), "JSON omits the checkout prefix");
+        return output;
+      };
+      await t.test("brief", async () => {
+        const json = JSON.parse(await run("brief", { format: "json", "no-governance": true, "include-history": true })) as AgentBrief;
+        assert.equal(json.workspace.root, tracker);
+        assert.ok(json.recentActivity?.some((event) => event.itemId === "pm-portable"), "history is still read from the actual tracker");
+      });
+      await t.test("brief prompt", async () => {
+        const prompt = await run("brief prompt", { "no-governance": true, "include-history": true });
+        assert.match(prompt, /workspace=project\/tracker pm=/);
+        assert.match(prompt, /Recent activity:[\s\S]*pm-portable/);
+      });
+      await t.test("brief since", async () => {
+        const json = JSON.parse(await run("brief since", { format: "json" }, ["7d"])) as DeltaSummary;
+        assert.equal(json.workspace, tracker);
+        assert.equal(json.items[0]?.id, "pm-portable");
+        const markdown = await run("brief since", { format: "markdown" }, ["7d"]);
+        assert.match(markdown, /project\/tracker · pm /);
+      });
+    } finally {
+      process.chdir(previousCwd);
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("integration: non-Git tracker stays readable with and without a shared directory", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "pm-brief-plain-")));
+    const previousCwd = process.cwd();
+    const pmRoot = join(dir, "project", "tracker");
+    try {
+      await mkdir(join(dir, "other"));
+      const initialized = spawnSync(process.execPath, [INSTALLED_PM_ENTRY, "init", "--pm-path", pmRoot], { cwd: dir, encoding: "utf-8" });
+      assert.equal(initialized.status, 0, initialized.stderr);
+      const { commands } = await activateBrief();
+      for (const [cwd, expected] of [[dir, "project/tracker"], [join(dir, "other"), "tracker"]]) {
+        process.chdir(cwd);
+        const result = (await runRegisteredCommandForTest(commands, {
+          command: "brief since", args: ["7d"], options: { format: "json" }, pmRoot,
+        })).result as { output: string };
+        assert.equal((JSON.parse(result.output) as DeltaSummary).workspace, expected);
+      }
+    } finally {
+      process.chdir(previousCwd);
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

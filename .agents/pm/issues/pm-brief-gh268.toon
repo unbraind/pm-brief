@@ -1,0 +1,24 @@
+id: pm-brief-gh268
+title: Keep exported brief workspace paths portable
+description: "Brief diverge exports the SDK workspace path, which can be absolute. Reuse its checkout-relative Git scope and check other brief summary headers for the same disclosure."
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-brief#268"
+created_at: "2026-12-08T23:58:19.799Z"
+updated_at: "2026-12-09T00:11:39.545Z"
+author: codex-sol
+comments[3]{created_at,author,text}:
+  "2026-12-08T23:58:24.781Z",codex-sol,"Confirmed the diverge handler exports the raw SDK root despite using a portable Git scope. The same summary metadata appears in brief, brief prompt, and brief since. Preserve their local tracker reads and non-Git support while normalizing only exported labels. Compare the pinned SDK with the proposed upgrade using real fixtures."
+  "2026-12-09T00:05:57.720Z",codex-sol,"The focused portable-output suite passed 48 of 48 under pinned SDK 2026.12.1 and Node 22 through pm test. Coverage includes real default and custom Git trackers, Markdown and JSON export, checkout subdirectory invocation, unchanged tracker history reads, and non-Git fallback."
+  "2026-12-09T00:11:35.325Z",codex-sol,"Focused test session: 48/48, no skips, with pinned SDK 2026.12.1 on Node 22 and 26, with only SDK 2026.12.5 temporarily installed on Node 26, and with the full #266 lock on both Node lines. Behavioral revert replaced only the changed production file with its base version while retaining regression tests. SDK 2026.12.5 on Node 26 then failed all seven targeted checks: the original default assertion and the custom path received absolute paths, and all other affected exports exposed the fixture prefix or failed the portable label expectation. Restoring the fix returned the suite to 48/48. Original dependency files and pinned SDK restored; Dependabot PR unchanged."
+files[2]{path,scope}:
+  index.ts,project
+  test/brief.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "node --test --test-concurrency=2 --test-name-pattern=\"brief diverge|brief portable workspace exports\" test/brief.test.ts",project,codex-sol,"2026-12-09T00:01:14.646Z",local_mutation,fix/brief-relative-workspace-268
+docs[1]{path,scope,note}:
+  README.md,project,Portable workspace labels in exported briefs
+github_number: 268
+github_url: "https://github.com/unbraind/pm-brief/issues/268"
+body: ""
