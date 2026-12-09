@@ -1,16 +1,14 @@
-import { testTime } from "./support/time.ts";
+import { installBriefFixture, noGitCli, prepareNoGitCli } from "./support/native-workspace.ts";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { PmClient, locateItem, estimatePmOutputTokens } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { buildDecisionAlternatives, DecisionAlternativesError } from "../index.ts";
 import type { DecisionAlternativesDigest } from "../index.ts";
 
-const root = resolve(import.meta.dirname, "..");
 const workspace = await mkdtemp(join(tmpdir(), "brief-alternatives-"));
 const pmRoot = join(workspace, ".agents/pm");
 const client = new PmClient({ pmRoot, author: "fixture", noExtensions: true });
@@ -22,12 +20,10 @@ function refusal(code: string) {
   return (error: unknown): boolean => { assert.ok(error instanceof DecisionAlternativesError); assert.equal(error.code, code); assert.ok(error.remedy.length > 20); return true; };
 }
 /** Run the installed extension with no git executable or enclosing repository. */
-function run(args: string[]) {
-  return spawnSync(process.execPath, [join(root, "node_modules/@unbrained/pm-cli/dist/cli.js"), "--pm-path", pmRoot, ...args], { cwd: workspace, env: { ...process.env, PATH: join(workspace, "bin"), GIT_CEILING_DIRECTORIES: dirname(workspace), HOME: join(workspace, "home") }, encoding: "utf8", timeout: testTime(180000) });
-}
+const run = noGitCli(workspace, pmRoot, 180000);
 
 before(async () => {
-  await mkdir(join(workspace, "bin")); await symlink(process.execPath, join(workspace, "bin/node")); await mkdir(join(workspace, "home"));
+  await prepareNoGitCli(workspace);
   await client.init("alternatives", { defaults: true, agentGuidance: "skip", mergeFence: false });
   first = (await client.create({ type: "Plan", title: "Keep the cache", body: "Retain the cache. Its latency is lower.\n\nUnresolved: eviction complexity.\n\n" + "Long optional evidence. ".repeat(1200) })).item.id;
   second = (await client.create({ type: "Decision", title: "Remove the cache", body: "Remove the cache. Its maintenance is costly.\r\n\r\nUnresolved: cold-start latency. 測定😀", blockedReason: "Latency measurements are missing" })).item.id;
@@ -43,9 +39,7 @@ before(async () => {
   await client.comments(second, { add: "Tradeoff remains unresolved: latency versus complexity.\nMore recorded context." });
   await client.notes(second, { add: "No winner recorded" });
   await client.learnings(second, { add: "Linked evidence alone does not prove success" });
-  const extensionRoot = join(pmRoot, "extensions/pm-brief"); await mkdir(extensionRoot, { recursive: true });
-  for (const file of ["manifest.json", "package.json"]) await cp(join(root, file), join(extensionRoot, file));
-  await cp(join(root, "dist"), join(extensionRoot, "dist"), { recursive: true }); await symlink(join(root, "node_modules"), join(extensionRoot, "node_modules"));
+  await installBriefFixture(pmRoot);
 });
 after(() => rm(workspace, { recursive: true, force: true }));
 

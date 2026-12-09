@@ -95,6 +95,20 @@ async function assertRefusalsPreserveFiles(
   }
 }
 
+/** Instrument a simulated write to verify which rejected phase the file oracle saw. */
+async function assertRejectedMutation(
+  pmRoot: string, before: ReturnType<typeof readFiles>, affectedPreview: boolean,
+  key: string, mutate: (dryRun: boolean) => void, message: string | RegExp,
+): Promise<void> {
+  const attempts: boolean[] = [];
+  await assert.rejects(assertRefusalsPreserveFiles(pmRoot, before, async dryRun => {
+    attempts.push(dryRun);
+    mutate(dryRun);
+    throw Object.assign(new Error("Fixture conflict"), { code: "github_import_owner_conflict", expected: key });
+  }), { name: "AssertionError", message });
+  assert.deepEqual(attempts, affectedPreview ? [true] : [true, false]);
+}
+
 test("the complete tracker has unique owners and retains both PR 192 delivery references", async t => {
   isolateFixtureGit(t);
   const snapshot = await readGithubOwnershipSnapshot(join(root, ".agents/pm"), [repo]);
@@ -198,14 +212,10 @@ test("preservation checks catch item-only and history-only writes at either refu
     const changed = Buffer.concat([bytes, Buffer.from("\n")]);
     for (const affectedPreview of [true, false]) {
       const phase = affectedPreview ? "preview" : "apply";
-      const attempts: boolean[] = [];
-      await assert.rejects(assertRefusalsPreserveFiles(pmRoot, before, async dryRun => {
-        attempts.push(dryRun);
+      await assertRejectedMutation(pmRoot, before, affectedPreview, key, dryRun => {
         // A second attempt could restore an earlier write. A final-only check would miss it.
         writeFileSync(join(pmRoot, path), dryRun === affectedPreview ? changed : bytes);
-        throw Object.assign(new Error("Fixture conflict"), { code: "github_import_owner_conflict", expected: key });
-      }), { name: "AssertionError", message: `Rejected ${phase} changed ${path}` });
-      assert.deepEqual(attempts, affectedPreview ? [true] : [true, false]);
+      }, `Rejected ${phase} changed ${path}`);
       writeFileSync(join(pmRoot, path), bytes);
     }
   }
@@ -267,13 +277,9 @@ test("preservation checks catch added or removed durable files at either refusal
   for (const mutate of mutations) {
     for (const affectedPreview of [true, false]) {
       const phase = affectedPreview ? "preview" : "apply";
-      const attempts: boolean[] = [];
-      await assert.rejects(assertRefusalsPreserveFiles(pmRoot, before, async dryRun => {
-        attempts.push(dryRun);
+      await assertRejectedMutation(pmRoot, before, affectedPreview, key, dryRun => {
         if (dryRun === affectedPreview) mutate();
-        throw Object.assign(new Error("Fixture conflict"), { code: "github_import_owner_conflict", expected: key });
-      }), { name: "AssertionError", message: new RegExp(`^Rejected ${phase} changed the durable tracker file inventory`) });
-      assert.deepEqual(attempts, affectedPreview ? [true] : [true, false]);
+      }, new RegExp(`^Rejected ${phase} changed the durable tracker file inventory`));
       for (const path of [orphan, extra]) rmSync(path, { force: true });
       for (const [path, bytes] of before) writeFileSync(join(pmRoot, path), bytes);
     }

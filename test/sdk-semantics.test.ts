@@ -1,3 +1,4 @@
+import { nativeWorkspace } from "./support/native-workspace.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
@@ -11,11 +12,7 @@ import extension, { buildBrief, buildDelta, buildDisclosureBrief, CommandError, 
 
 /** Initialize an isolated native tracker outside git and guarantee cleanup before its first write. */
 async function tracker(t: TestContext) {
-  const workspace = await mkdtemp(join(tmpdir(), "brief-sdk-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  const pmRoot = join(workspace, ".agents/pm");
-  const client = new PmClient({ cwd: workspace, pmRoot, noExtensions: true, author: "fixture" });
-  await client.init("fixture", { defaults: true, agentGuidance: "skip", mergeFence: false });
+  const { workspace, pmRoot, client } = await nativeWorkspace(t, "brief-sdk-", "fixture", true);
   await mkdir(join(workspace, "bin"));
   await symlink(process.execPath, join(workspace, "bin/node"));
   return { workspace, pmRoot, client };

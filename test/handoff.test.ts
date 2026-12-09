@@ -1,8 +1,9 @@
+import { linkBriefRuntime } from "./support/native-workspace.ts";
 import { testTime } from "./support/time.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -59,7 +60,7 @@ before(async () => {
   const extensionRoot = join(pmRoot, "extensions", "pm-brief"); await mkdir(extensionRoot, { recursive: true });
   await writeFile(join(extensionRoot, "manifest.json"), await readFile(join(root, "manifest.json")));
   await writeFile(join(extensionRoot, "package.json"), await readFile(join(root, "package.json")));
-  await cp(join(root, "dist"), join(extensionRoot, "dist"), { recursive: true }); await symlink(join(root, "node_modules"), join(extensionRoot, "node_modules"));
+  await linkBriefRuntime(extensionRoot);
 });
 after(() => rm(workspace, { recursive: true, force: true }));
 

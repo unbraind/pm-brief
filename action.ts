@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isPlainRequestRecord } from "./request-record.ts";
 import { types as utilTypes } from "node:util";
 import {
   PmClient, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens,
@@ -78,7 +79,7 @@ function invalid(): never {
 }
 /** Copy bounded own JSON data without invoking accessors, proxies or inherited values. */
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || utilTypes.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return invalid();
+  if (!isPlainRequestRecord(value)) return invalid();
   const result = Object.create(null) as Record<string, unknown>;
   const keys = Reflect.ownKeys(value);
   if (keys.length > Math.max(Object.keys(ACTION_PREREQUISITE_SCHEMA).length, ACTION_PREREQUISITE_SCHEMA.input.keys.length)) return invalid();

@@ -1,3 +1,5 @@
+import { assertFixtureCommand, initGitFixture, installSilentGit, seedGitFixture } from "./support/git-fixture.ts";
+import { activateBrief, INSTALLED_PM_BIN } from "./support/brief-activation.ts";
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -6,9 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { describe } from "node:test";
-import { activateExtensionForTest, runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
-import type { ExtensionActivationResult, ExtensionCapability } from "@unbrained/pm-cli/sdk/authoring";
-import extension, {
+import { runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
+import {
   CommandError,
   buildBrief,
   buildDelta,
@@ -49,33 +50,6 @@ import extension, {
   type PmItem,
   type SimilarItemMatch,
 } from "../index.ts";
-
-/** Capabilities the on-disk `manifest.json` declares. */
-const MANIFEST_CAPABILITIES: readonly ExtensionCapability[] = (
-  JSON.parse(
-    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "manifest.json"), "utf8"),
-  ) as { capabilities: ExtensionCapability[] }
-).capabilities;
-
-/** Latest project-local pm CLI used by real-workspace integration tests. */
-const INSTALLED_PM_BIN = fileURLToPath(
-  new URL(process.platform === "win32" ? "../node_modules/.bin/pm.cmd" : "../node_modules/.bin/pm", import.meta.url),
-);
-
-let cachedActivation: Promise<ExtensionActivationResult> | undefined;
-
-/** Activate pm-brief through pm's real extension loader, once per test process. */
-function activateBrief(): Promise<ExtensionActivationResult> {
-  cachedActivation ??= (async () => {
-    const activation = await activateExtensionForTest(extension, {
-      name: "pm-brief",
-      capabilities: MANIFEST_CAPABILITIES,
-    });
-    assert.deepEqual(activation.failed, [], "extension activation must not fail");
-    return activation;
-  })();
-  return cachedActivation;
-}
 
 /** Tracker root for this repository, used by command tests that need a real corpus. */
 function repoPmRoot(): string {
@@ -799,17 +773,8 @@ describe("git readers fail closed when stderr is empty and honour a non-origin s
   test("detectDefaultBase accepts origin/HEAD that does not use an origin/ prefix", async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "pm-brief-sym-"));
     try {
-      const git = (args: string[]): string => {
-        const result = spawnSync("git", args, { cwd: tmpDir, encoding: "utf8" });
-        assert.equal(result.status, 0, result.stderr);
-        return result.stdout.trim();
-      };
-      git(["init", "--initial-branch=main"]);
-      git(["config", "user.email", "test@example.invalid"]);
-      git(["config", "user.name", "pm-brief test"]);
-      await writeFile(join(tmpDir, "README.md"), "fixture\n");
-      git(["add", "README.md"]);
-      git(["commit", "-m", "fixture"]);
+      const git = assertFixtureCommand(tmpDir, "git");
+      await seedGitFixture(tmpDir, git);
       git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/main"]);
       assert.equal(detectDefaultBase(tmpDir), "main");
     } finally {
@@ -825,10 +790,7 @@ describe("git readers fail closed when stderr is empty and honour a non-origin s
     const fakeBin = await mkdtemp(join(tmpdir(), "pm-brief-silent-git-"));
     const previousPath = process.env.PATH;
     try {
-      const fakeGit = join(fakeBin, "git");
-      await writeFile(fakeGit, "#!/bin/sh\nexit 0\n", "utf8");
-      await chmod(fakeGit, 0o755);
-      process.env.PATH = `${fakeBin}:${previousPath ?? ""}`;
+      await installSilentGit(fakeBin, 0, previousPath);
       assert.throws(() => resolveRepoRoot(process.cwd()), /not a git repository/);
       assert.throws(() => resolveRef(process.cwd(), "HEAD"), /unknown ref/);
       assert.equal(mergeBase(process.cwd(), "a", "b"), undefined);
@@ -847,10 +809,7 @@ describe("git readers fail closed when stderr is empty and honour a non-origin s
     const fakeBin = await mkdtemp(join(tmpdir(), "pm-brief-fail-git-"));
     const previousPath = process.env.PATH;
     try {
-      const fakeGit = join(fakeBin, "git");
-      await writeFile(fakeGit, "#!/bin/sh\nexit 2\n", "utf8");
-      await chmod(fakeGit, 0o755);
-      process.env.PATH = `${fakeBin}:${previousPath ?? ""}`;
+      await installSilentGit(fakeBin, 2, previousPath);
       assert.throws(() => resolveRepoRoot(process.cwd()), /not a git repository/);
       assert.throws(() => mergeBase(process.cwd(), "a", "b"), /exit 2/);
       assert.throws(() => listChangedPaths(process.cwd(), "a", "b", ".agents/pm"), /exit 2/);
@@ -961,19 +920,9 @@ describe("brief diverge command covers default refs, text/slack, unrelated histo
     const tmpDir = await mkdtemp(join(tmpdir(), "pm-brief-unrelated-"));
     const previousCwd = process.cwd();
     try {
-      const git = (args: string[]): string => {
-        const result = spawnSync("git", args, { cwd: tmpDir, encoding: "utf8" });
-        assert.equal(result.status, 0, result.stderr);
-        return result.stdout.trim();
-      };
-      const pm = (args: string[]): string => {
-        const result = spawnSync(INSTALLED_PM_BIN, args, { cwd: tmpDir, encoding: "utf8" });
-        assert.equal(result.status, 0, result.stderr);
-        return result.stdout.trim();
-      };
-      git(["init", "--initial-branch=main"]);
-      git(["config", "user.email", "test@example.invalid"]);
-      git(["config", "user.name", "pm-brief test"]);
+      const git = assertFixtureCommand(tmpDir, "git");
+      const pm = assertFixtureCommand(tmpDir, INSTALLED_PM_BIN);
+      initGitFixture(git, "test@example.invalid", "pm-brief test", "main");
       const pmPath = join(tmpDir, ".agents", "pm");
       pm(["init", "--pm-path", pmPath]);
       await writeFile(join(tmpDir, "orphan.toon"), "id: orphan\n");

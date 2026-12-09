@@ -1,25 +1,20 @@
+import { installBriefFixture, nativeWorkspace, noGitCli, prepareNoGitCli } from "./support/native-workspace.ts";
+import { briefHarness } from "./support/brief-activation.ts";
 import { testTime } from "./support/time.ts";
 import { testDepth } from "./support/depth.ts";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PmClient, locateItem, readLocatedItem, getItemPath, commitImportedItem, readSettings, readWorkflowPolicies, writeSettings, resolveRuntimeStatusRegistry, evaluateWorkflowPolicies, createLifecycleCompletenessPolicies, estimatePmOutputTokens, resolveItemTypeRegistry, resolveTypeDefinition, resolveCommandOptionPolicyState, canonicalizeCommandOptionKey, COMMON_MUTATION_COMMAND_OPTION_KEYS, computeActionabilityReport, writeWorkspaceJsonWithHistory, resolveItemTypesFilePath } from "@unbrained/pm-cli/sdk";
 import type { WorkflowPolicy } from "@unbrained/pm-cli/sdk";
-import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { buildActionPrerequisiteBrief, parseActionPrerequisiteRequest, ActionPrerequisiteError } from "../index.ts";
+import { buildActionPrerequisiteBrief, parseActionPrerequisiteRequest, ActionPrerequisiteError } from "../index.ts";
 import type { ActionPrerequisiteBrief, ActionPrerequisiteRequest } from "../index.ts";
 
-const root = resolve(import.meta.dirname, "..");
 /** A real native non-git workspace, with explicit absent relationships on every creation. */
 async function fixture(t: TestContext) {
-  const workspace = await mkdtemp(join(tmpdir(), "brief-action-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  const pmRoot = join(workspace, ".agents/pm"); const client = new PmClient({ pmRoot, noExtensions: true, author: "fixture" });
-  await client.init("action", { defaults: true, agentGuidance: "skip", mergeFence: false });
+  const { workspace, pmRoot, client } = await nativeWorkspace(t, "brief-action-", "action");
   const create = async (title: string, extra: Parameters<PmClient["create"]>[0] = {}) => (await client.create({ title, type: "Task", unset: (["parent", "sprint", "release"] as const).filter(field => extra[field] === undefined), ...(extra.dep ? {} : { clearDeps: true }), ...extra })).item.id;
   const item = await create("Selected native action", { resolution: "Recorded large evidence. ".repeat(400), expectedResult: "Expected outcome" });
   return { workspace, pmRoot, client, item, create, options: { pmRoot, client } };
@@ -45,6 +40,13 @@ async function updatePolicies(pmRoot: string, policies: NonNullable<ReturnType<t
   const settings = await readSettings(pmRoot);
   const types = Object.values(resolveItemTypeRegistry(settings).by_type).map(type => type.name === "Task" ? { ...type, command_option_policies: policies } : type);
   await writeWorkspaceJsonWithHistory({ pmRoot, filePath: resolveItemTypesFilePath(pmRoot, settings.schema), raw: JSON.stringify({ definitions: types }), op: "schema_update", author: "fixture", lockTtlSeconds: settings.locks.ttl_seconds, lockWaitMs: settings.locks.wait_ms });
+}
+
+/** Install the same empty Task transition policy in the native severity fixtures. */
+async function prohibitTaskTransitions(pmRoot: string): Promise<Awaited<ReturnType<typeof readSettings>>> {
+  const settings = await readSettings(pmRoot);
+  await writeSettings(pmRoot, { ...settings, schema: { ...settings.schema, type_workflows: [{ type: "Task", allowed_transitions: [] }] } });
+  return settings;
 }
 
 test("effective policy severity agrees with native admission for every rule, mode, effect and stage", { timeout: testTime(600000) }, async t => {
@@ -123,8 +125,7 @@ test("warning-only transitions and close diagnostics stay visible without becomi
   for (const mode of ["off", "warn", "strict"] as const) for (const command of ["start-task", "close"]) {
     await f.client.config("project", "set", "governance_workflow_enforcement", "off");
     const id = await f.create(`Transition ${mode} ${command}`, { resolution: "Resolved", expectedResult: "Expected", actualResult: "Observed" });
-    const settings = await readSettings(f.pmRoot);
-    await writeSettings(f.pmRoot, { ...settings, schema: { ...settings.schema, type_workflows: [{ type: "Task", allowed_transitions: [] }] } });
+    await prohibitTaskTransitions(f.pmRoot);
     await f.client.config("project", "set", "governance_workflow_enforcement", mode);
     const request: ActionPrerequisiteRequest = { command, item: id, actor: "fixture", ...(command === "close" ? { input: { reason: "Reviewed" } } : {}) };
     const preview = await buildActionPrerequisiteBrief(request, f.options);
@@ -405,8 +406,7 @@ test("native workflow transition and optional reason governance remain authorita
   const f = await fixture(t);
   await f.client.config("project", "set", "governance_workflow_enforcement", "strict");
   await f.client.config("project", "set", "governance_require_close_reason", "disabled");
-  const settings = await readSettings(f.pmRoot);
-  await writeSettings(f.pmRoot, { ...settings, schema: { ...settings.schema, type_workflows: [{ type: "Task", allowed_transitions: [] }] } });
+  const settings = await prohibitTaskTransitions(f.pmRoot);
   const result = await buildActionPrerequisiteBrief({ command: "start-task", item: f.item }, f.options);
   assert.ok(result.checklist.some(row => row.key === "transition"), JSON.stringify(result));
   const close = await buildActionPrerequisiteBrief({ command: "close", item: f.item }, f.options);
@@ -560,11 +560,9 @@ test("seeded 500 operation sequences replay old requests across whitespace, fiel
 
 test("native non-git CLI and injected command emit bounded JSON/TOON and typed usage refusals", async t => {
   const f = await fixture(t);
-  const extensionRoot = join(f.pmRoot, "extensions/pm-brief"); await mkdir(extensionRoot, { recursive: true });
-  for (const file of ["manifest.json", "package.json"]) await cp(join(root, file), join(extensionRoot, file));
-  await cp(join(root, "dist"), join(extensionRoot, "dist"), { recursive: true }); await symlink(join(root, "node_modules"), join(extensionRoot, "node_modules"));
-  await mkdir(join(f.workspace, "bin")); await symlink(process.execPath, join(f.workspace, "bin/node")); await mkdir(join(f.workspace, "home"));
-  const run = (args: string[]) => spawnSync(process.execPath, [join(root, "node_modules/@unbrained/pm-cli/dist/cli.js"), "--pm-path", f.pmRoot, ...args], { cwd: f.workspace, env: { ...process.env, PATH: join(f.workspace, "bin"), GIT_CEILING_DIRECTORIES: dirname(f.workspace), HOME: join(f.workspace, "home") }, encoding: "utf8", timeout: testTime(30000) });
+  await installBriefFixture(f.pmRoot);
+  await prepareNoGitCli(f.workspace);
+  const run = noGitCli(f.workspace, f.pmRoot, 30000);
   const before = await snapshot(f.pmRoot);
   for (const format of ["json", "toon"]) {
     const result = run([...(format === "json" ? ["--json"] : []), "brief", "action", "close", f.item, "--request", JSON.stringify({ input: { reason: "Reviewed" } })]);
@@ -575,8 +573,7 @@ test("native non-git CLI and injected command emit bounded JSON/TOON and typed u
     const result = run(["--json", "brief", "action", ...args]); assert.equal(result.status, 2); assert.match(result.stdout + result.stderr, /action_(invalid|budget)|missing_required_argument/);
   }
   assert.deepEqual(await snapshot(f.pmRoot), before);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-brief", capabilities: ["commands", "services", "schema"] });
-  t.after(() => harness.deactivate());
+  const harness = await briefHarness(t);
   const registered = await harness.runCommand({ command: "brief action", args: ["start-task", f.item], pmRoot: f.pmRoot });
   assert.equal((registered.result as ActionPrerequisiteBrief).ready, true);
   const requested = await harness.runCommand({ command: "brief action", args: ["close", f.item], pmRoot: f.pmRoot, options: { request: '{"input":{"reason":"Reviewed"}}', tokenBudget: "4000" } });
@@ -621,8 +618,7 @@ test("native non-git CLI and injected command emit bounded JSON/TOON and typed u
   await updatePolicies(f.pmRoot, []);
   await f.client.workflowPolicy("policy-mode", "refuse");
   await f.client.workflowPolicy("policy-put", "advisory-actor", { definition: { id: "advisory-actor", effect: "advise", subject: { operations: ["claim", "update", "close"] }, rule: { kind: "authors", authors: ["reviewer"] } } });
-  const settings = await readSettings(f.pmRoot);
-  await writeSettings(f.pmRoot, { ...settings, schema: { ...settings.schema, type_workflows: [{ type: "Task", allowed_transitions: [] }] } });
+  await prohibitTaskTransitions(f.pmRoot);
   await f.client.config("project", "set", "governance_workflow_enforcement", "warn");
   const advisoryBefore = await snapshot(f.pmRoot);
   for (const command of ["start-task", "close"]) for (const format of ["json", "toon"]) {

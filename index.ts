@@ -19,7 +19,6 @@ import { fileURLToPath } from "node:url";
 import { basename as pathBasename, resolve as pathResolve, relative as pathRelative, sep as pathSep, isAbsolute as pathIsAbsolute } from "node:path";
 import { defineExtension } from "@unbrained/pm-cli/sdk/authoring";
 import type { ExtensionApi, FlagDefinition, ServiceOverrideContext } from "@unbrained/pm-cli/sdk/authoring";
-import { certifyCompleteListResult, findSimilarItems, inspectCompleteListResult } from "@unbrained/pm-cli/sdk";
 import type { CommandHandlerContext, SimilarItemMatch, ItemMetadata } from "@unbrained/pm-cli/sdk";
 import {
   findDuplicateClusters,
@@ -36,6 +35,7 @@ import type {
 import { listMergeReceipts, findGitWorkspaceRoot } from "@unbrained/pm-cli/sdk/merge";
 import type { MergeDecisionReceipt, MergePreferredSide } from "@unbrained/pm-cli/sdk/merge";
 import {
+  certifyCompleteListResult, findSimilarItems, inspectCompleteListResult,
   readSettings, SETTINGS_DEFAULTS, resolveItemTypeRegistry, resolveRuntimeStatusRegistry,
   statusIsTerminal, normalizeStatusInput, indexBlockedByIds, resolveItemBlockers,
   isExternalDependencyReference, isExternalDependencySourceKind,
@@ -692,6 +692,33 @@ function resolveBriefFormat(
   return wantsJson ? "json" : fallback;
 }
 
+/** Validate read-only output controls and return the handler's option bag. */
+function readCommandOptions(ctx: CommandHandlerContext): Record<string, unknown> {
+  validateReadOnlyOutput(ctx);
+  return ctx.options;
+}
+
+/** Resolve a host-aware format and preserve the command-specific usage error. */
+function readCommandFormat<T extends string>(
+  options: Record<string, unknown>, global: CommandHandlerContext["global"] | undefined, fallback: string,
+  allowed: readonly T[], usage: string,
+): T {
+  const format = resolveBriefFormat(options, global, fallback);
+  const selected = allowed.find(candidate => candidate === format);
+  if (selected === undefined) throw new CommandError(usage, EXIT_CODE.USAGE);
+  return selected;
+}
+
+/** Preserve the standalone governance reports' local-only JSON flag and format list. */
+function readGovernanceFormat(options: Record<string, unknown>): string {
+  return readCommandFormat(options, undefined, "text", ["text", "json", "markdown"], "--format must be text, json, or markdown");
+}
+
+/** Serialize a document with the indentation and final newline used by brief commands. */
+function jsonDocument(payload: object): string {
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
 /** Read a trimmed nonempty string from the first populated option spelling. */
 function readString(options: Record<string, unknown>, ...keys: string[]): string | undefined {
   for (const key of keys) {
@@ -701,32 +728,47 @@ function readString(options: Record<string, unknown>, ...keys: string[]): string
   return undefined;
 }
 
-/** Read the first populated positive integer option, using the default only when none is supplied. */
-function readInt(options: Record<string, unknown>, keys: string[], fallback: number): number {
+/** Read the first populated integer option, retaining each bound's original usage message. */
+function readBoundedInt(options: Record<string, unknown>, keys: string[], fallback: number, minimum: 0 | 1): number {
   for (const key of keys) {
     const value = options[key];
     if (value === undefined || value === null || value === "") continue;
     const parsed = Number.parseInt(String(value), 10);
-    if (!Number.isFinite(parsed) || parsed < 1) {
-      throw new CommandError(`--${key} must be a positive integer`, EXIT_CODE.USAGE);
+    if (!Number.isFinite(parsed) || parsed < minimum) {
+      const expected = minimum === 0 ? "zero or a positive integer" : "a positive integer";
+      throw new CommandError(`--${key} must be ${expected}`, EXIT_CODE.USAGE);
     }
     return parsed;
   }
   return fallback;
 }
 
-/** Reject negative numeric options while preserving the documented default. */
+/** Read a positive integer option. */
+function readInt(options: Record<string, unknown>, keys: string[], fallback: number): number {
+  return readBoundedInt(options, keys, fallback, 1);
+}
+
+/** Read a nonnegative integer option. */
 function readNonNegativeInt(options: Record<string, unknown>, keys: string[], fallback: number): number {
-  for (const key of keys) {
-    const value = options[key];
-    if (value === undefined || value === null || value === "") continue;
-    const parsed = Number.parseInt(String(value), 10);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      throw new CommandError(`--${key} must be zero or a positive integer`, EXIT_CODE.USAGE);
-    }
-    return parsed;
-  }
-  return fallback;
+  return readBoundedInt(options, keys, fallback, 0);
+}
+
+/** Parse the common text-or-JSON format accepted by focused read commands. */
+function readCompactFormat(ctx: CommandHandlerContext, options: Record<string, unknown>): string {
+  return readCommandFormat(options, ctx.global, "text", ["text", "json"], "--format must be text or json");
+}
+
+/** Parse the four formats supported by both history reports. */
+function readHistoryFormat(ctx: CommandHandlerContext, options: Record<string, unknown>): string {
+  return readCommandFormat(options, ctx.global, "markdown", ["markdown", "text", "json", "slack"], "--format must be markdown, text, json, or slack");
+}
+
+/** Read the format and the shared similarity threshold for the governance reports. */
+function readGovernanceOptions(ctx: CommandHandlerContext) {
+  const options = readCommandOptions(ctx);
+  const format = readGovernanceFormat(options);
+  const threshold = parseDuplicateThreshold(readString(options, "threshold"), 0.6);
+  return { options, format, threshold };
 }
 
 function statusOf(item: PmItem): string {
@@ -1087,30 +1129,33 @@ function rankCandidates(items: PmItem[], options: BriefOptions, now: Date, rels:
     }).filter((candidate) => !candidate.rank.blocked);
 }
 
-/** Select the requested number of ranked work items from the full tracker corpus. */
-export function selectNextItems(items: PmItem[], options: BriefOptions = {}): BriefItem[] {
+/** Rank the requested prefix once and retain the evidence for its public projections. */
+function nextCandidates(items: PmItem[], options: BriefOptions) {
   const now = new Date(options.generatedAt ?? Date.now());
   const rels = blockerRelationships(items, options.statusRegistry);
   const activeIds = activeItemIds(items, options.statusRegistry);
   return rankCandidates(items, options, now, rels, activeIds)
     .slice(0, options.nextCount ?? 5)
-    .map((candidate) => toBriefItem(candidate.item, rels, items, now, activeIds, candidate.rank));
+    .map(candidate => ({
+      candidate,
+      item: toBriefItem(candidate.item, rels, items, now, activeIds, candidate.rank),
+    }));
+}
+
+/** Select the requested number of ranked work items from the full tracker corpus. */
+export function selectNextItems(items: PmItem[], options: BriefOptions = {}): BriefItem[] {
+  return nextCandidates(items, options).map(({ item }) => item);
 }
 
 /** Pair each selected work item with its ranking evidence and active dependency counts. */
 export function explainNextItems(items: PmItem[], options: BriefOptions = {}): NextItemExplanation[] {
-  const now = new Date(options.generatedAt ?? Date.now());
-  const rels = blockerRelationships(items, options.statusRegistry);
-  const activeIds = activeItemIds(items, options.statusRegistry);
-  return rankCandidates(items, options, now, rels, activeIds)
-    .slice(0, options.nextCount ?? 5)
-    .map((candidate, index) => ({
-      rank: index + 1,
-      item: toBriefItem(candidate.item, rels, items, now, activeIds, candidate.rank),
-      score: candidate.score,
-      activeDependencies: candidate.activeDependencies,
-      activeDependents: candidate.activeDependents,
-    }));
+  return nextCandidates(items, options).map(({ candidate, item }, index) => ({
+    rank: index + 1,
+    item,
+    score: candidate.score,
+    activeDependencies: candidate.activeDependencies,
+    activeDependents: candidate.activeDependents,
+  }));
 }
 
 /** Report open or active items whose last update exceeds the requested age. */
@@ -1990,98 +2035,84 @@ function renderNextExplanationLine(entry: NextItemExplanation): string {
   return `${entry.rank}. ${entry.item.id}: ${escapeLine(entry.item.title)} - ${entry.item.whyNow} [score ${formatScoreValue(entry.item.rankingScore)}; confidence ${entry.item.confidence}; evidence ${entry.item.rankingReasons.join(", ")}; deps ${entry.activeDependencies}, dependents ${entry.activeDependents}]`;
 }
 
-/**
- * Render the governance section as markdown lines. Shared by the markdown and
- * agent-prompt renderers so the governance output stays consistent. Returns an
- * empty array when there is no governance section or every subsection is empty.
- */
-function renderGovernanceMarkdown(g: GovernanceSummary | undefined): string[] {
+/** Render the same momentum facts while keeping each format's empty message and bullets. */
+function renderMomentumLines(momentum: MomentumSummary, format: "text" | "markdown" | "slack"): string[] {
+  const slack = format === "slack";
+  if (momentum.closedCount === 0) {
+    const empty = `No items closed in the last ${momentum.windowDays} day(s).`;
+    return [format === "text" ? empty : `_${empty}_`];
+  }
+  const prefix = slack ? "• " : format === "markdown" ? "- " : "";
+  const byType = Object.entries(momentum.byType).map(([type, count]) => `${type} ${count}`).join(", ");
+  const lines = [
+    `${prefix}Closed ${momentum.closedCount} item(s) in the last ${momentum.windowDays} day(s)${byType ? ` (${byType})` : ""}`,
+    `${prefix}Throughput: ${String(momentum.throughputPerDay)} item(s)/day`,
+  ];
+  if (momentum.cycleTime) {
+    const { medianDays, p90Days, sampleSize } = momentum.cycleTime;
+    lines.push(`${prefix}Cycle time: median ${formatScoreValue(medianDays)}d, p90 ${formatScoreValue(p90Days)}d (n=${sampleSize})`);
+  }
+  for (const close of momentum.recent) {
+    const cycle = close.cycleDays !== undefined ? `${slack ? " — " : " - "}${formatScoreValue(close.cycleDays)}d cycle` : "";
+    const label = slack ? `• \`${close.id}\` ` : `  ${prefix}${close.id}: `;
+    lines.push(`${label}${escapeLine(close.title)} (${close.type})${cycle}`);
+  }
+  return lines;
+}
+
+/** Format one activity row, using Slack code markup and punctuation only when requested. */
+function renderActivityLine(entry: BriefActivity, slack: boolean): string {
+  const who = entry.author ? ` by ${entry.author}` : "";
+  const itemPart = entry.itemId ? (slack ? ` \`${entry.itemId}\`` : ` ${entry.itemId}`) : "";
+  const msg = entry.message ? `${slack ? " — " : " - "}${escapeLine(entry.message)}` : "";
+  return `${slack ? "•" : "-"} ${entry.timestamp}${who} ${entry.operation}${itemPart}${msg}`;
+}
+
+/** Render the nonempty governance sections with the requested Markdown or Slack layout. */
+function renderGovernanceSections(g: GovernanceSummary | undefined, slack: boolean): string[] {
   if (!g || governanceIsEmpty(g)) return [];
-  const lines: string[] = ["## Governance", ""];
+  const lines: string[] = [slack ? "*Governance*" : "## Governance", ""];
+  const bullet = slack ? "•" : "-";
+  const heading = (title: string) => lines.push(...(slack ? [`_${title}_`] : [`### ${title}`, ""]));
+  const remediation = (command: string | undefined) => {
+    if (command) lines.push(`  ${bullet} → \`${command}\``);
+  };
   if (g.duplicateClusters.length > 0) {
     const more = g.duplicateClustersTotal > g.duplicateClusters.length ? ` (+${g.duplicateClustersTotal - g.duplicateClusters.length} more)` : "";
-    lines.push(`### Duplicate clusters (threshold ${g.threshold})${more}`, "");
+    heading(`Duplicate clusters (threshold ${g.threshold})${more}`);
     for (const cluster of g.duplicateClusters) {
-      lines.push(`- **${cluster.clusterId}** — score ${cluster.maxScore} (${cluster.reason})`);
-      for (const item of cluster.items) lines.push(`  - \`${item.id}\` ${escapeLine(item.title)} (${item.type}, ${item.status})`);
-      if (cluster.remediation) lines.push(`  - → \`${cluster.remediation}\``);
+      lines.push(`${bullet} ${slack ? "*" : "**"}${cluster.clusterId}${slack ? "*" : "**"} — score ${cluster.maxScore} (${cluster.reason})`);
+      for (const item of cluster.items) lines.push(`  ${bullet} \`${item.id}\` ${escapeLine(item.title)} (${item.type}, ${item.status})`);
+      remediation(cluster.remediation);
     }
     lines.push("");
   }
   if (g.staleInProgress.length > 0) {
     const more = g.staleInProgressTotal > g.staleInProgress.length ? ` (+${g.staleInProgressTotal - g.staleInProgress.length} more)` : "";
-    lines.push(`### Stale in-progress (${g.staleThresholdHours}h threshold)${more}`, "");
+    heading(`Stale in-progress (${g.staleThresholdHours}h${slack ? "" : " threshold"})${more}`);
     for (const item of g.staleInProgress) {
-      lines.push(`- \`${item.id}\` — ${item.ageHours}h since last activity (${item.lastActivityAt})`);
-      if (item.remediation) lines.push(`  - → \`${item.remediation}\``);
+      lines.push(`${bullet} \`${item.id}\` — ${item.ageHours}h since last activity${slack ? "" : ` (${item.lastActivityAt})`}`);
+      remediation(item.remediation);
     }
     lines.push("");
   }
   if (g.storageFindings.length > 0) {
     const more = g.storageFindingsTotal > g.storageFindings.length ? ` (+${g.storageFindingsTotal - g.storageFindings.length} more)` : "";
-    lines.push(`### Storage integrity${more}`, "");
+    heading(`Storage integrity${more}`);
     for (const finding of g.storageFindings) {
       const idPart = finding.id ? ` \`${finding.id}\`` : "";
-      lines.push(`- ${finding.kind}${idPart}: ${finding.detail} (${finding.path})`);
-      if (finding.remediation) lines.push(`  - → \`${finding.remediation}\``);
+      lines.push(`${bullet} ${finding.kind}${idPart}: ${finding.detail} (${finding.path})`);
+      remediation(finding.remediation);
     }
     lines.push("");
   }
   if (g.secretFindings.length > 0) {
     const more = g.secretFindingsTotal > g.secretFindings.length ? ` (+${g.secretFindingsTotal - g.secretFindings.length} more)` : "";
     // ⚠ Secret values are NEVER printed — only the item id, field, and detector rule.
-    lines.push(`### ⚠ Secrets in item text${more}`, "");
+    heading(`⚠ Secrets in item text${more}`);
     for (const finding of g.secretFindings) {
-      lines.push(`- \`${finding.itemId}\` field \`${finding.field}\` — detector: ${finding.rule}`);
-      if (finding.remediation) lines.push(`  - → \`${finding.remediation}\``);
-    }
-    lines.push("");
-  }
-  return lines;
-}
-
-/**
- * Render the governance section as Slack-formatted lines. Returns an empty
- * array when there is no governance section or every subsection is empty.
- */
-function renderGovernanceSlack(g: GovernanceSummary | undefined): string[] {
-  if (!g || governanceIsEmpty(g)) return [];
-  const lines: string[] = ["*Governance*", ""];
-  if (g.duplicateClusters.length > 0) {
-    const more = g.duplicateClustersTotal > g.duplicateClusters.length ? ` (+${g.duplicateClustersTotal - g.duplicateClusters.length} more)` : "";
-    lines.push(`_Duplicate clusters (threshold ${g.threshold})${more}_`);
-    for (const cluster of g.duplicateClusters) {
-      lines.push(`• *${cluster.clusterId}* — score ${cluster.maxScore} (${cluster.reason})`);
-      for (const item of cluster.items) lines.push(`  • \`${item.id}\` ${escapeLine(item.title)} (${item.type}, ${item.status})`);
-      if (cluster.remediation) lines.push(`  • → \`${cluster.remediation}\``);
-    }
-    lines.push("");
-  }
-  if (g.staleInProgress.length > 0) {
-    const more = g.staleInProgressTotal > g.staleInProgress.length ? ` (+${g.staleInProgressTotal - g.staleInProgress.length} more)` : "";
-    lines.push(`_Stale in-progress (${g.staleThresholdHours}h)${more}_`);
-    for (const item of g.staleInProgress) {
-      lines.push(`• \`${item.id}\` — ${item.ageHours}h since last activity`);
-      if (item.remediation) lines.push(`  • → \`${item.remediation}\``);
-    }
-    lines.push("");
-  }
-  if (g.storageFindings.length > 0) {
-    const more = g.storageFindingsTotal > g.storageFindings.length ? ` (+${g.storageFindingsTotal - g.storageFindings.length} more)` : "";
-    lines.push(`_Storage integrity${more}_`);
-    for (const finding of g.storageFindings) {
-      const idPart = finding.id ? ` \`${finding.id}\`` : "";
-      lines.push(`• ${finding.kind}${idPart}: ${finding.detail} (${finding.path})`);
-      if (finding.remediation) lines.push(`  • → \`${finding.remediation}\``);
-    }
-    lines.push("");
-  }
-  if (g.secretFindings.length > 0) {
-    const more = g.secretFindingsTotal > g.secretFindings.length ? ` (+${g.secretFindingsTotal - g.secretFindings.length} more)` : "";
-    lines.push(`_⚠ Secrets in item text${more}_`);
-    for (const finding of g.secretFindings) {
-      lines.push(`• \`${finding.itemId}\` field \`${finding.field}\` — detector: ${finding.rule}`);
-      if (finding.remediation) lines.push(`  • → \`${finding.remediation}\``);
+      lines.push(`${bullet} \`${finding.itemId}\` field \`${finding.field}\` — detector: ${finding.rule}`);
+      remediation(finding.remediation);
     }
     lines.push("");
   }
@@ -2305,31 +2336,12 @@ function renderMarkdownBriefContent(brief: AgentBrief): string {
   if (brief.staleContext.length === 0) lines.push("_No stale open items detected._");
   for (const stale of brief.staleContext) lines.push(`- ${stale.itemId}: ${escapeLine(stale.title)} - ${stale.daysStale} day(s) stale`);
   lines.push("", "## Momentum", "");
-  const momentum = brief.momentum;
-  if (momentum.closedCount === 0) {
-    lines.push(`_No items closed in the last ${momentum.windowDays} day(s)._`);
-  } else {
-    const byType = Object.entries(momentum.byType).map(([type, count]) => `${type} ${count}`).join(", ");
-    lines.push(`- Closed ${momentum.closedCount} item(s) in the last ${momentum.windowDays} day(s)${byType ? ` (${byType})` : ""}`);
-    lines.push(`- Throughput: ${String(momentum.throughputPerDay)} item(s)/day`);
-    if (momentum.cycleTime) {
-      lines.push(`- Cycle time: median ${formatScoreValue(momentum.cycleTime.medianDays)}d, p90 ${formatScoreValue(momentum.cycleTime.p90Days)}d (n=${momentum.cycleTime.sampleSize})`);
-    }
-    for (const close of momentum.recent) {
-      const cycle = close.cycleDays !== undefined ? ` - ${formatScoreValue(close.cycleDays)}d cycle` : "";
-      lines.push(`  - ${close.id}: ${escapeLine(close.title)} (${close.type})${cycle}`);
-    }
-  }
+  lines.push(...renderMomentumLines(brief.momentum, "markdown"));
   if (brief.recentActivity?.length) {
     lines.push("", "## Recent Activity", "");
-    for (const entry of brief.recentActivity) {
-      const who = entry.author ? ` by ${entry.author}` : "";
-      const itemPart = entry.itemId ? ` ${entry.itemId}` : "";
-      const msg = entry.message ? ` - ${escapeLine(entry.message)}` : "";
-      lines.push(`- ${entry.timestamp}${who} ${entry.operation}${itemPart}${msg}`);
-    }
+    for (const entry of brief.recentActivity) lines.push(renderActivityLine(entry, false));
   }
-  lines.push(...renderGovernanceMarkdown(brief.governance));
+  lines.push(...renderGovernanceSections(brief.governance, false));
   lines.push(...renderMergeDecisionsMarkdown(brief.mergeDecisions));
   lines.push("", "## Recommended PM Updates", "");
   if (brief.recommendedPmUpdates.length === 0) lines.push("_No update suggestions._");
@@ -2382,31 +2394,12 @@ function renderSlackBriefContent(brief: AgentBrief): string {
     lines.push(`• \`${stale.itemId}\` ${escapeLine(stale.title)} — ${stale.daysStale} day(s) stale`);
   }
   lines.push("", "*Momentum*");
-  const momentum = brief.momentum;
-  if (momentum.closedCount === 0) {
-    lines.push(`_No items closed in the last ${momentum.windowDays} day(s)._`);
-  } else {
-    const byType = Object.entries(momentum.byType).map(([type, count]) => `${type} ${count}`).join(", ");
-    lines.push(`• Closed ${momentum.closedCount} item(s) in the last ${momentum.windowDays} day(s)${byType ? ` (${byType})` : ""}`);
-    lines.push(`• Throughput: ${String(momentum.throughputPerDay)} item(s)/day`);
-    if (momentum.cycleTime) {
-      lines.push(`• Cycle time: median ${formatScoreValue(momentum.cycleTime.medianDays)}d, p90 ${formatScoreValue(momentum.cycleTime.p90Days)}d (n=${momentum.cycleTime.sampleSize})`);
-    }
-    for (const close of momentum.recent) {
-      const cycle = close.cycleDays !== undefined ? ` — ${formatScoreValue(close.cycleDays)}d cycle` : "";
-      lines.push(`• \`${close.id}\` ${escapeLine(close.title)} (${close.type})${cycle}`);
-    }
-  }
+  lines.push(...renderMomentumLines(brief.momentum, "slack"));
   if (brief.recentActivity?.length) {
     lines.push("", "*Recent Activity*");
-    for (const entry of brief.recentActivity) {
-      const who = entry.author ? ` by ${entry.author}` : "";
-      const itemPart = entry.itemId ? ` \`${entry.itemId}\`` : "";
-      const msg = entry.message ? ` — ${escapeLine(entry.message)}` : "";
-      lines.push(`• ${entry.timestamp}${who} ${entry.operation}${itemPart}${msg}`);
-    }
+    for (const entry of brief.recentActivity) lines.push(renderActivityLine(entry, true));
   }
-  lines.push(...renderGovernanceSlack(brief.governance));
+  lines.push(...renderGovernanceSections(brief.governance, true));
   lines.push(...renderMergeDecisionsSlack(brief.mergeDecisions));
   lines.push("", "*Recommended PM Updates*");
   if (brief.recommendedPmUpdates.length === 0) lines.push("_No update suggestions._");
@@ -2470,12 +2463,7 @@ function renderAgentPromptContent(brief: AgentBrief): string {
   }
   if (brief.recentActivity?.length) {
     lines.push("", "Recent activity:");
-    for (const entry of brief.recentActivity.slice(0, 5)) {
-      const who = entry.author ? ` by ${entry.author}` : "";
-      const itemPart = entry.itemId ? ` ${entry.itemId}` : "";
-      const msg = entry.message ? ` - ${escapeLine(entry.message)}` : "";
-      lines.push(`- ${entry.timestamp}${who} ${entry.operation}${itemPart}${msg}`);
-    }
+    for (const entry of brief.recentActivity.slice(0, 5)) lines.push(renderActivityLine(entry, false));
   }
   if (brief.momentum.closedCount > 0) {
     const m = brief.momentum;
@@ -3105,6 +3093,20 @@ function estimateDeltaTokens(summary: DeltaSummary, format?: string): number {
   return estimateTokens(rendered);
 }
 
+/** Record the retained prefix and measure its final rendered size after recording omissions. */
+function recordReportBudget<T>(
+  summary: { items: T[]; truncated?: boolean; omittedItems?: number; budget?: { requestedTokens: number; estimatedTokens: number } },
+  working: T[],
+  tokenBudget: number,
+  probe: (items: T[]) => number,
+): void {
+  const omitted = summary.items.length - working.length;
+  summary.items = working;
+  summary.truncated = omitted > 0 ? true : undefined;
+  summary.omittedItems = omitted > 0 ? omitted : undefined;
+  summary.budget = { requestedTokens: tokenBudget, estimatedTokens: probe(working) };
+}
+
 /**
  * Shrink `summary.items` in place until the rendered output fits `tokenBudget`.
  *
@@ -3134,11 +3136,7 @@ function applyDeltaBudget(summary: DeltaSummary, maxItems: number, tokenBudget: 
       working = working.slice(0, -1);
     }
   }
-  const omitted = full.length - working.length;
-  summary.items = working;
-  summary.truncated = omitted > 0 ? true : undefined;
-  summary.omittedItems = omitted > 0 ? omitted : undefined;
-  summary.budget = { requestedTokens: tokenBudget, estimatedTokens: probe(working) };
+  recordReportBudget(summary, working, tokenBudget, probe);
 }
 
 /**
@@ -3256,6 +3254,22 @@ function groupDeltaSections(items: DeltaItemChange[]): Array<{ title: string; me
   return DELTA_SECTION_ORDER.filter((title) => groups.has(title)).map((title) => ({ title, members: groups.get(title)! }));
 }
 
+/** Render nonempty delta sections with format-specific headings and item labels. */
+function renderGroupedDelta(items: DeltaItemChange[], slack: boolean): string[] {
+  const lines: string[] = [];
+  for (const { title, members } of groupDeltaSections(items)) {
+    if (members.length === 0) continue;
+    if (slack) lines.push(`*${title}*`);
+    else lines.push(`## ${title}`, "");
+    for (const change of members) {
+      const label = slack ? `• \`${change.id}\` ` : `- ${change.id}: `;
+      lines.push(`${label}${escapeLine(change.title)} (${change.type}) — ${describeDeltaItem(change)}`);
+    }
+    lines.push("");
+  }
+  return lines;
+}
+
 /**
  * Render a delta summary as the Markdown the `brief since` command emits by
  * default.
@@ -3292,16 +3306,7 @@ export function renderMarkdownDelta(summary: DeltaSummary): string {
   }
   lines.push("");
 
-  const section = (title: string, members: DeltaItemChange[]) => {
-    if (members.length === 0) return;
-    lines.push(`## ${title}`, "");
-    for (const change of members) {
-      lines.push(`- ${change.id}: ${escapeLine(change.title)} (${change.type}) — ${describeDeltaItem(change)}`);
-    }
-    lines.push("");
-  };
-
-  for (const { title, members } of groupDeltaSections(summary.items)) section(title, members);
+  lines.push(...renderGroupedDelta(summary.items, false));
 
   lines.push("## Refresh", "");
   lines.push("```", deltaRefreshCommand(summary), "```");
@@ -3359,15 +3364,7 @@ export function renderSlackDelta(summary: DeltaSummary): string {
   const t = summary.totals;
   lines.push(`*Summary* — ${t.itemsChanged} item(s) / ${t.events} event(s): ${t.created} created, ${t.closed} closed, ${t.canceled} canceled, ${t.reopened} reopened, ${t.statusChanged} status, ${t.reprioritized} repri, ${t.notes} notes, ${t.comments} comments${summary.truncated ? ` _(${summary.omittedItems ?? 0} omitted)_` : ""}`);
   lines.push("");
-  const section = (title: string, members: DeltaItemChange[]) => {
-    if (members.length === 0) return;
-    lines.push(`*${title}*`);
-    for (const change of members) {
-      lines.push(`• \`${change.id}\` ${escapeLine(change.title)} (${change.type}) — ${describeDeltaItem(change)}`);
-    }
-    lines.push("");
-  };
-  for (const { title, members } of groupDeltaSections(summary.items)) section(title, members);
+  lines.push(...renderGroupedDelta(summary.items, true));
   lines.push(`Refresh: \`${deltaRefreshCommand(summary)}\``);
   return `${lines.join("\n")}\n`;
 }
@@ -4110,11 +4107,7 @@ function applyDivergenceBudget(summary: DivergenceSummary, maxItems: number, tok
     working = capped.slice(0, fits);
   }
 
-  const omitted = full.length - working.length;
-  summary.items = working;
-  summary.truncated = omitted > 0 ? true : undefined;
-  summary.omittedItems = omitted > 0 ? omitted : undefined;
-  summary.budget = { requestedTokens: tokenBudget, estimatedTokens: probe(working) };
+  recordReportBudget(summary, working, tokenBudget, probe);
 }
 
 // ---- renderers ---------------------------------------------------------------
@@ -4216,6 +4209,19 @@ export function renderMarkdownDivergence(summary: DivergenceSummary): string {
   return `${lines.join("\n")}\n`;
 }
 
+/** Preserve the shared zero-divergence message and each format's pending-receipt layout. */
+function renderCleanDivergence(summary: DivergenceSummary, slack: boolean): string | undefined {
+  if (summary.items.length !== 0 || summary.totals.itemsChanged !== 0) return undefined;
+  const clean = `No pm item divergence between ${summary.base} and ${summary.head}.\n`;
+  if (mergeDecisionsIsEmpty(summary.mergeDecisions)) return clean;
+  const receipts = summary.mergeDecisions!;
+  const bullet = slack ? "•" : "  -";
+  const entries = receipts.receipts.map(e => `${bullet} \u26a0 ${mergeDecisionEntryText(e)}`);
+  const omitted = mergeDecisionOmittedLines(receipts).map(line => line.replace(/^- /, slack ? "• " : "  "));
+  const heading = slack ? "*Pending merge decisions* — run `pm merge reconcile`" : "Pending merge decisions (run `pm merge reconcile`):";
+  return `${clean}\n${heading}\n${[...entries, ...omitted].join("\n")}\n`;
+}
+
 /**
  * Render a divergence summary as plain text for terminals and pipes, mirroring
  * {@link renderMarkdownDivergence} field-for-field without the Markdown markup.
@@ -4228,13 +4234,8 @@ export function renderMarkdownDivergence(summary: DivergenceSummary): string {
  * @returns Plain-text lines terminated with a trailing newline.
  */
 export function renderTextDivergence(summary: DivergenceSummary): string {
-  if (summary.items.length === 0 && summary.totals.itemsChanged === 0) {
-    const clean = `No pm item divergence between ${summary.base} and ${summary.head}.\n`;
-    if (mergeDecisionsIsEmpty(summary.mergeDecisions)) return clean;
-    const entries = summary.mergeDecisions!.receipts.map((e) => `  - \u26a0 ${mergeDecisionEntryText(e)}`);
-    const omitted = mergeDecisionOmittedLines(summary.mergeDecisions!).map((line) => `  ${line.replace(/^- /, "")}`);
-    return `${clean}\nPending merge decisions (run \`pm merge reconcile\`):\n${[...entries, ...omitted].join("\n")}\n`;
-  }
+  const clean = renderCleanDivergence(summary, false);
+  if (clean !== undefined) return clean;
   const t = summary.totals;
   const lines: string[] = [
     `Divergence: ${summary.base} <- ${summary.head} (verdict: ${summary.verdict})`,
@@ -4280,13 +4281,8 @@ export function renderTextDivergence(summary: DivergenceSummary): string {
  * @returns Slack-markdown text terminated with a trailing newline.
  */
 export function renderSlackDivergence(summary: DivergenceSummary): string {
-  if (summary.items.length === 0 && summary.totals.itemsChanged === 0) {
-    const clean = `No pm item divergence between ${summary.base} and ${summary.head}.\n`;
-    if (mergeDecisionsIsEmpty(summary.mergeDecisions)) return clean;
-    const entries = summary.mergeDecisions!.receipts.map((e) => `• \u26a0 ${mergeDecisionEntryText(e)}`);
-    const omitted = mergeDecisionOmittedLines(summary.mergeDecisions!).map((line) => line.replace(/^- /, "• "));
-    return `${clean}\n*Pending merge decisions* — run \`pm merge reconcile\`\n${[...entries, ...omitted].join("\n")}\n`;
-  }
+  const clean = renderCleanDivergence(summary, true);
+  if (clean !== undefined) return clean;
   const t = summary.totals;
   const lines: string[] = [
     `*Divergence: ${summary.base} <- ${summary.head}*`,
@@ -4754,11 +4750,122 @@ export function renderTextGovernance(g: GovernanceSummary): string {
 /** Render a standalone governance summary as markdown. */
 export function renderMarkdownGovernance(g: GovernanceSummary): string {
   const lines = ["# pm brief governance", "", `Generated: ${g.generatedAt}`, ""];
-  const body = renderGovernanceMarkdown(g);
+  const body = renderGovernanceSections(g, false);
   if (body.length === 0) lines.push("_No governance findings._");
   else lines.push(...body);
   return `${lines.join("\n")}\n`;
 }
+
+/** Read the token cap using the same flag aliases on every brief command. */
+function readCommandTokenBudget(options: Record<string, unknown>, fallback: number): number {
+  return readInt(options, ["token-budget", "tokenBudget", "max-tokens", "maxTokens"], fallback);
+}
+
+/** Build the workspace brief shared by the main and handoff-prompt commands. */
+async function buildCommandBrief(ctx: CommandHandlerContext, options: Record<string, unknown>, format: BriefFormat): Promise<AgentBrief> {
+  const { focusIds, focusTypes } = parseFocus(asArray(options.focus));
+  const includeHistory = readBool(options, "include-history", "includeHistory");
+  const historyLimit = readInt(options, ["history-limit", "historyLimit"], 10);
+  const briefDependencyOrder = readBool(options, "dependency-order", "dependencyOrder");
+  const skipGovernance = readBool(options, "no-governance", "noGovernance");
+  const generatedAt = new Date().toISOString();
+  const items = readPmItems(ctx.pm_root);
+  // Collect governance findings unless explicitly skipped. The scanners run
+  // concurrently with no dependency on the brief's ranking, so they do not
+  // block the build — but they are awaited here so the JSON/text output is
+  // complete in one pass.
+  const governance = skipGovernance ? undefined : await collectGovernanceSignals(items, {
+    threshold: parseDuplicateThreshold(readString(options, "governance-threshold"), 0.6),
+    staleHours: readNonNegativeInt(options, ["stale-hours", "staleHours"], 72),
+    generatedAt,
+    pmRoot: ctx.pm_root,
+  });
+  // Pending merge-decision receipts are always surfaced (never skippable): a
+  // pending receipt means a peer's edit was silently discarded and the agent's
+  // context is compromised, which is never safe to hide. `pm validate` reports
+  // ok: true and never mentions receipts (unbraind/pm-cli#770).
+  const mergeDecisions = await collectPendingMergeDecisions(ctx.pm_root);
+  return buildBrief(items, {
+    statusRegistry: await readStatusRegistry(ctx.pm_root),
+    format,
+    tokenBudget: readCommandTokenBudget(options, format === "prompt" ? 2500 : 4000),
+    dependencyOrder: briefDependencyOrder,
+    focusIds,
+    focusTypes,
+    statuses: asArray(options.status),
+    assignee: readString(options, "assignee"),
+    includeClosed: readBool(options, "include-closed", "includeClosed"),
+    includeHistory,
+    historyLimit,
+    staleDays: readNonNegativeInt(options, ["stale-days", "staleDays"], 7),
+    completedDays: readInt(options, ["completed-days", "completedDays"], 7),
+    generatedAt,
+    pmRoot: ctx.pm_root,
+    workspace: await portableWorkspaceLabel(ctx.pm_root),
+    pmVersion: pmVersion(),
+    governance,
+    mergeDecisions,
+    // Keep the brief's next-work section aligned with `pm next` (companion gyi1).
+    // Skipped under `--dependency-order` so the explicit prerequisite-first sort wins.
+    ...(format === "prompt" ? {} : { nextOrder: briefDependencyOrder ? undefined : readNextOrderedIds(ctx.pm_root, { limit: 200, assignee: readString(options, "assignee") }) }),
+  });
+}
+
+/** Dispatch the common history-report formats while keeping separate renderer implementations. */
+function renderHistoryDocument<T extends object>(
+  summary: T, format: string, renderers: Record<"text" | "slack" | "markdown", (summary: T) => string>,
+): string {
+  if (format === "json") return jsonDocument(summary);
+  return renderers[format === "text" || format === "slack" ? format : "markdown"](summary);
+}
+
+/** Select the delta renderers for the history command. */
+const DELTA_RENDERERS = { text: renderTextDelta, slack: renderSlackDelta, markdown: renderMarkdownDelta };
+/** Select the divergence renderers for the history command. */
+const DIVERGENCE_RENDERERS = { text: renderTextDivergence, slack: renderSlackDivergence, markdown: renderMarkdownDivergence };
+
+/** Write and report a document receipt, or hand the document to the host's output service. */
+function deliverBriefDocument(
+  ctx: CommandHandlerContext, structured: object, rendered: string, format: string,
+  outputPath: string | undefined, counts: () => object,
+): object {
+  if (outputPath) {
+    writeFileSync(outputPath, rendered, "utf-8");
+    return readOutputAwareResult(ctx, structured, { ok: true, format, output: outputPath, ...counts() });
+  }
+  return readOutputAwareResult(ctx, structured, renderedCommandResult(rendered));
+}
+
+/** Deliver the full and prompt views with their common file-receipt counts. */
+function deliverBriefView(
+  ctx: CommandHandlerContext, brief: AgentBrief, output: string, format: string, options: Record<string, unknown>,
+): object {
+  return deliverBriefDocument(ctx, brief, output, format, readString(options, "output"), () => ({
+    next: brief.next.length, risks: brief.risks.length, truncated: brief.budget.truncated,
+  }));
+}
+
+/** The row contract shared by the main and prompt views of the same brief. */
+const BRIEF_ROW_KEYS = ["focus", "next", "blockers", "risks", "staleContext", "momentum.recent", "decisionsNeeded", "recommendedPmUpdates"];
+
+/** History-report flags whose help and parsing are identical across delta and divergence. */
+const HISTORY_OUTPUT_FLAGS: FlagDefinition[] = [
+  { long: "--token-budget", value_name: "n", description: "Approx max output token budget (alias --max-tokens; default 4000)", type: "string" },
+  { long: "--max-tokens", value_name: "n", description: "Alias for --token-budget", type: "string" },
+  { long: "--format", value_name: "format", description: "Output format: markdown, text, json, or slack (default markdown)", type: "string" },
+  { long: "--output", value_name: "file", description: "Write output to a file", type: "string" },
+];
+
+/** Output flag shared by the three focused read commands. */
+const COMPACT_FORMAT_FLAG: FlagDefinition = {
+  long: "--format", value_name: "format", description: "Output format: text or json", type: "string",
+};
+
+/** Output flags shared by the standalone governance reports. */
+const GOVERNANCE_OUTPUT_FLAGS: FlagDefinition[] = [
+  { long: "--format", value_name: "format", description: "Output format: text, json, or markdown (default: text)", type: "string" },
+  { long: "--output", value_name: "file", description: "Write output to a file", type: "string" },
+];
 
 /**
  * Register every `brief`, `brief prompt`, `brief since` and `brief diverge`
@@ -4796,122 +4903,31 @@ function registerCommands(api: ExtensionApi): void {
   ];
   api.registerCommand({
     name: "brief",
-    read_output: { row_keys: ["focus", "next", "blockers", "risks", "staleContext", "momentum.recent", "decisionsNeeded", "recommendedPmUpdates"] },
+    read_output: { row_keys: [...BRIEF_ROW_KEYS] },
     description: "Generate a token-budgeted agent brief from pm items.",
     intent: "turn pm state into compact next-work context for agents",
     examples: ["pm brief", "pm brief --focus pm-1234 --max-tokens 3000", "pm brief --dependency-order --format json"],
     flags: commonFlags,
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
-      const format = resolveBriefFormat(options, ctx.global, "markdown");
-      if (format !== "markdown" && format !== "json" && format !== "slack") throw new CommandError("--format must be markdown, json, or slack", EXIT_CODE.USAGE);
-      const { focusIds, focusTypes } = parseFocus(asArray(options.focus));
-      const includeHistory = readBool(options, "include-history", "includeHistory");
-      const historyLimit = readInt(options, ["history-limit", "historyLimit"], 10);
-      const briefDependencyOrder = readBool(options, "dependency-order", "dependencyOrder");
-      const skipGovernance = readBool(options, "no-governance", "noGovernance");
-      const generatedAt = new Date().toISOString();
-      const items = readPmItems(ctx.pm_root);
-      // Collect governance findings unless explicitly skipped. The scanners run
-      // concurrently with no dependency on the brief's ranking, so they do not
-      // block the build — but they are awaited here so the JSON/text output is
-      // complete in one pass.
-      const governance = skipGovernance ? undefined : await collectGovernanceSignals(items, {
-        threshold: parseDuplicateThreshold(readString(options, "governance-threshold"), 0.6),
-        staleHours: readNonNegativeInt(options, ["stale-hours", "staleHours"], 72),
-        generatedAt,
-        pmRoot: ctx.pm_root,
-      });
-      // Pending merge-decision receipts are always surfaced (never skippable): a
-      // pending receipt means a peer's edit was silently discarded and the agent's
-      // context is compromised, which is never safe to hide. `pm validate` reports
-      // ok: true and never mentions receipts (unbraind/pm-cli#770).
-      const mergeDecisions = await collectPendingMergeDecisions(ctx.pm_root);
-      const brief = buildBrief(items, {
-        statusRegistry: await readStatusRegistry(ctx.pm_root),
-        format,
-        tokenBudget: readInt(options, ["token-budget", "tokenBudget", "max-tokens", "maxTokens"], 4000),
-        dependencyOrder: briefDependencyOrder,
-        focusIds,
-        focusTypes,
-        statuses: asArray(options.status),
-        assignee: readString(options, "assignee"),
-        includeClosed: readBool(options, "include-closed", "includeClosed"),
-        includeHistory,
-        historyLimit,
-        staleDays: readNonNegativeInt(options, ["stale-days", "staleDays"], 7),
-        completedDays: readInt(options, ["completed-days", "completedDays"], 7),
-        generatedAt,
-        pmRoot: ctx.pm_root,
-        workspace: await portableWorkspaceLabel(ctx.pm_root),
-        pmVersion: pmVersion(),
-        governance,
-        mergeDecisions,
-        // Keep the brief's next-work section aligned with `pm next` (companion gyi1).
-        // Skipped under `--dependency-order` so the explicit prerequisite-first sort wins.
-        nextOrder: briefDependencyOrder ? undefined : readNextOrderedIds(ctx.pm_root, { limit: 200, assignee: readString(options, "assignee") }),
-      });
+      const options = readCommandOptions(ctx);
+      const format = readCommandFormat(options, ctx.global, "markdown", ["markdown", "json", "slack"], "--format must be markdown, json, or slack");
+      const brief = await buildCommandBrief(ctx, options, format);
       const output = renderBrief(brief, format);
-      const outputPath = readString(options, "output");
-      if (outputPath) {
-        writeFileSync(outputPath, output, "utf-8");
-        return readOutputAwareResult(ctx, brief, { ok: true, format, output: outputPath, next: brief.next.length, risks: brief.risks.length, truncated: brief.budget.truncated });
-      }
-      return readOutputAwareResult(ctx, brief, renderedCommandResult(output));
+      return deliverBriefView(ctx, brief, output, format, options);
     },
   });
   api.registerCommand({
     name: "brief prompt",
-    read_output: { row_keys: ["focus", "next", "blockers", "risks", "staleContext", "momentum.recent", "decisionsNeeded", "recommendedPmUpdates"] },
+    read_output: { row_keys: [...BRIEF_ROW_KEYS] },
     description: "Render a compact copy-pasteable agent handoff prompt from pm state.",
     intent: "turn pm state into executable next-turn instructions for coding agents",
     examples: ["pm brief prompt", "pm brief prompt --focus pm-1234 --max-tokens 2000", "pm brief prompt --dependency-order --output HANDOFF.md"],
     flags: commonFlags.filter((flag) => flag.long !== "--format"),
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
-      const { focusIds, focusTypes } = parseFocus(asArray(options.focus));
-      const includeHistory = readBool(options, "include-history", "includeHistory");
-      const historyLimit = readInt(options, ["history-limit", "historyLimit"], 10);
-      const skipGovernance = readBool(options, "no-governance", "noGovernance");
-      const generatedAt = new Date().toISOString();
-      const items = readPmItems(ctx.pm_root);
-      const governance = skipGovernance ? undefined : await collectGovernanceSignals(items, {
-        threshold: parseDuplicateThreshold(readString(options, "governance-threshold"), 0.6),
-        staleHours: readNonNegativeInt(options, ["stale-hours", "staleHours"], 72),
-        generatedAt,
-        pmRoot: ctx.pm_root,
-      });
-      const mergeDecisions = await collectPendingMergeDecisions(ctx.pm_root);
-      const brief = buildBrief(items, {
-        statusRegistry: await readStatusRegistry(ctx.pm_root),
-        format: "prompt",
-        tokenBudget: readInt(options, ["token-budget", "tokenBudget", "max-tokens", "maxTokens"], 2500),
-        dependencyOrder: readBool(options, "dependency-order", "dependencyOrder"),
-        focusIds,
-        focusTypes,
-        statuses: asArray(options.status),
-        assignee: readString(options, "assignee"),
-        includeClosed: readBool(options, "include-closed", "includeClosed"),
-        includeHistory,
-        historyLimit,
-        staleDays: readNonNegativeInt(options, ["stale-days", "staleDays"], 7),
-        completedDays: readInt(options, ["completed-days", "completedDays"], 7),
-        generatedAt,
-        pmRoot: ctx.pm_root,
-        workspace: await portableWorkspaceLabel(ctx.pm_root),
-        pmVersion: pmVersion(),
-        governance,
-        mergeDecisions,
-      });
+      const options = readCommandOptions(ctx);
+      const brief = await buildCommandBrief(ctx, options, "prompt");
       const output = renderAgentPrompt(brief);
-      const outputPath = readString(options, "output");
-      if (outputPath) {
-        writeFileSync(outputPath, output, "utf-8");
-        return readOutputAwareResult(ctx, brief, { ok: true, format: "prompt", output: outputPath, next: brief.next.length, risks: brief.risks.length, truncated: brief.budget.truncated });
-      }
-      return readOutputAwareResult(ctx, brief, renderedCommandResult(output));
+      return deliverBriefView(ctx, brief, output, "prompt", options);
     },
   });
   api.registerCommand({
@@ -4925,13 +4941,11 @@ function registerCommands(api: ExtensionApi): void {
       { long: "--dependency-order", description: "Prefer prerequisite work before dependents", type: "boolean" },
       { long: "--explain", description: "Include compact ranking evidence in text output", type: "boolean" },
       { long: "--confidence", description: "Include ranking confidence in text output", type: "boolean" },
-      { long: "--format", value_name: "format", description: "Output format: text or json", type: "string" },
+      { ...COMPACT_FORMAT_FLAG },
     ],
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
-      const format = resolveBriefFormat(options, ctx.global, "text");
-      if (format !== "text" && format !== "json") throw new CommandError("--format must be text or json", EXIT_CODE.USAGE);
+      const options = readCommandOptions(ctx);
+      const format = readCompactFormat(ctx, options);
       const nextCount = readInt(options, ["count"], 5);
       const assignee = readString(options, "assignee");
       const dependencyOrder = readBool(options, "dependency-order", "dependencyOrder");
@@ -4956,7 +4970,7 @@ function registerCommands(api: ExtensionApi): void {
       const next = explain ? explained.map((entry) => entry.item) : selectNextItems(allItems, nextOptions);
       if (format === "json") {
         const payload = explain ? { next, explanations: explained } : { next };
-        return readOutputAwareResult(ctx, payload, { ...renderedCommandResult(`${JSON.stringify(payload, null, 2)}\n`), next });
+        return readOutputAwareResult(ctx, payload, { ...renderedCommandResult(jsonDocument(payload)), next });
       }
       const textOutput = explain
         ? explained.map((entry) => renderNextExplanationLine(entry)).join("\n")
@@ -4975,20 +4989,18 @@ function registerCommands(api: ExtensionApi): void {
     examples: ["pm brief stale --days 14", "pm brief stale --format json"],
     flags: [
       { long: "--days", value_name: "n", description: "Days before an item is stale (default: 7)", type: "string" },
-      { long: "--format", value_name: "format", description: "Output format: text or json", type: "string" },
+      { ...COMPACT_FORMAT_FLAG },
     ],
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
-      const format = resolveBriefFormat(options, ctx.global, "text");
-      if (format !== "text" && format !== "json") throw new CommandError("--format must be text or json", EXIT_CODE.USAGE);
+      const options = readCommandOptions(ctx);
+      const format = readCompactFormat(ctx, options);
       const stale = detectStaleContext(readPmItems(ctx.pm_root), {
         statusRegistry: await readStatusRegistry(ctx.pm_root),
         staleDays: readNonNegativeInt(options, ["days"], 7),
         generatedAt: new Date().toISOString(),
       });
       if (format === "json") {
-        return readOutputAwareResult(ctx, { stale }, { ...renderedCommandResult(`${JSON.stringify({ stale }, null, 2)}\n`), stale });
+        return readOutputAwareResult(ctx, { stale }, { ...renderedCommandResult(jsonDocument({ stale })), stale });
       }
       return readOutputAwareResult(ctx, { stale }, { ...renderedCommandResult(`${stale.map((item) => `${item.itemId}: ${escapeLine(item.title)} - ${item.daysStale} day(s) stale`).join("\n")}\n`), stale });
     },
@@ -5001,36 +5013,20 @@ function registerCommands(api: ExtensionApi): void {
     examples: ["pm brief momentum", "pm brief momentum --days 14", "pm brief momentum --format json"],
     flags: [
       { long: "--days", value_name: "n", description: "Window in days for closed-item lookback (default: 7)", type: "string" },
-      { long: "--format", value_name: "format", description: "Output format: text or json", type: "string" },
+      { ...COMPACT_FORMAT_FLAG },
     ],
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
-      const format = resolveBriefFormat(options, ctx.global, "text");
-      if (format !== "text" && format !== "json") throw new CommandError("--format must be text or json", EXIT_CODE.USAGE);
+      const options = readCommandOptions(ctx);
+      const format = readCompactFormat(ctx, options);
       const momentum = summarizeMomentum(readPmItems(ctx.pm_root), {
         statusRegistry: await readStatusRegistry(ctx.pm_root),
         completedDays: readInt(options, ["days"], 7),
         generatedAt: new Date().toISOString(),
       });
       if (format === "json") {
-        return readOutputAwareResult(ctx, { momentum }, renderedCommandResult(`${JSON.stringify({ momentum }, null, 2)}\n`));
+        return readOutputAwareResult(ctx, { momentum }, renderedCommandResult(jsonDocument({ momentum })));
       }
-      const lines: string[] = [];
-      if (momentum.closedCount === 0) {
-        lines.push(`No items closed in the last ${momentum.windowDays} day(s).`);
-      } else {
-        const byType = Object.entries(momentum.byType).map(([type, count]) => `${type} ${count}`).join(", ");
-        lines.push(`Closed ${momentum.closedCount} item(s) in the last ${momentum.windowDays} day(s)${byType ? ` (${byType})` : ""}`);
-        lines.push(`Throughput: ${String(momentum.throughputPerDay)} item(s)/day`);
-        if (momentum.cycleTime) {
-          lines.push(`Cycle time: median ${formatScoreValue(momentum.cycleTime.medianDays)}d, p90 ${formatScoreValue(momentum.cycleTime.p90Days)}d (n=${momentum.cycleTime.sampleSize})`);
-        }
-        for (const close of momentum.recent) {
-          const cycle = close.cycleDays !== undefined ? ` - ${formatScoreValue(close.cycleDays)}d cycle` : "";
-          lines.push(`  ${close.id}: ${escapeLine(close.title)} (${close.type})${cycle}`);
-        }
-      }
+      const lines = renderMomentumLines(momentum, "text");
       return readOutputAwareResult(ctx, { momentum }, renderedCommandResult(`${lines.join("\n")}\n`));
     },
   });
@@ -5046,19 +5042,14 @@ function registerCommands(api: ExtensionApi): void {
       { long: "--by", value_name: "name", description: "Only include changes made by this author", type: "string" },
       { long: "--limit", value_name: "n", description: "Max activity entries to scan (default 1000)", type: "string" },
       { long: "--max-items", value_name: "n", description: "Max changed items to render (default 40)", type: "string" },
-      { long: "--token-budget", value_name: "n", description: "Approx max output token budget (alias --max-tokens; default 4000)", type: "string" },
-      { long: "--max-tokens", value_name: "n", description: "Alias for --token-budget", type: "string" },
-      { long: "--format", value_name: "format", description: "Output format: markdown, text, json, or slack (default markdown)", type: "string" },
-      { long: "--output", value_name: "file", description: "Write output to a file", type: "string" },
+      ...HISTORY_OUTPUT_FLAGS.map(flag => ({ ...flag })),
     ],
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
+      const options = readCommandOptions(ctx);
       const rawCheckpoint = (ctx.args?.[0] ?? "").trim();
       if (!rawCheckpoint) throw new CommandError("pm brief since requires a <checkpoint> (ISO timestamp or relative window like 7d)", EXIT_CODE.USAGE);
       const checkpoint = normalizeCheckpoint(rawCheckpoint);
-      const format = resolveBriefFormat(options, ctx.global, "markdown");
-      if (!["markdown", "text", "json", "slack"].includes(format)) throw new CommandError("--format must be markdown, text, json, or slack", EXIT_CODE.USAGE);
+      const format = readHistoryFormat(ctx, options);
       const untilRaw = readString(options, "until");
       const until = untilRaw ? normalizeCheckpoint(untilRaw) : undefined;
       // This is a *filter* ("whose changes to show"), which is a different
@@ -5069,7 +5060,7 @@ function registerCommands(api: ExtensionApi): void {
       const author = readString(options, "by");
       const limit = readInt(options, ["limit"], 1000);
       const maxItems = readInt(options, ["max-items", "maxItems"], 40);
-      const tokenBudget = readInt(options, ["token-budget", "tokenBudget", "max-tokens", "maxTokens"], 4000);
+      const tokenBudget = readCommandTokenBudget(options, 4000);
       const workspace = ctx.pm_root ?? ".agents/pm";
       const entries = readActivitySince(workspace, { from: checkpoint, to: until, author, limit });
       const items = readPmItems(workspace);
@@ -5088,20 +5079,10 @@ function registerCommands(api: ExtensionApi): void {
         format,
       });
       const outputPath = readString(options, "output");
-      if (format === "json") {
-        const output = `${JSON.stringify(summary, null, 2)}\n`;
-        if (outputPath) {
-          writeFileSync(outputPath, output, "utf-8");
-          return readOutputAwareResult(ctx, summary, { ok: true, format, output: outputPath, itemsChanged: summary.totals.itemsChanged, truncated: summary.truncated ?? false });
-        }
-        return readOutputAwareResult(ctx, summary, renderedCommandResult(output));
-      }
-      const output = format === "text" ? renderTextDelta(summary) : format === "slack" ? renderSlackDelta(summary) : renderMarkdownDelta(summary);
-      if (outputPath) {
-        writeFileSync(outputPath, output, "utf-8");
-        return readOutputAwareResult(ctx, summary, { ok: true, format, output: outputPath, itemsChanged: summary.totals.itemsChanged, truncated: summary.truncated ?? false });
-      }
-      return readOutputAwareResult(ctx, summary, renderedCommandResult(output));
+      const output = renderHistoryDocument(summary, format, DELTA_RENDERERS);
+      return deliverBriefDocument(ctx, summary, output, format, outputPath, () => ({
+        itemsChanged: summary.totals.itemsChanged, truncated: summary.truncated ?? false,
+      }));
     },
   });
   api.registerCommand({
@@ -5116,22 +5097,17 @@ function registerCommands(api: ExtensionApi): void {
       { long: "--head", value_name: "ref", description: "Head ref (default: HEAD)", type: "string" },
       { long: "--include-clean", description: "Also list items touched by only one side individually", type: "boolean" },
       { long: "--max-items", value_name: "n", description: "Max items to render (default 40)", type: "string" },
-      { long: "--token-budget", value_name: "n", description: "Approx max output token budget (alias --max-tokens; default 4000)", type: "string" },
-      { long: "--max-tokens", value_name: "n", description: "Alias for --token-budget", type: "string" },
-      { long: "--format", value_name: "format", description: "Output format: markdown, text, json, or slack (default markdown)", type: "string" },
-      { long: "--output", value_name: "file", description: "Write output to a file", type: "string" },
+      ...HISTORY_OUTPUT_FLAGS.map(flag => ({ ...flag })),
     ],
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
+      const options = readCommandOptions(ctx);
       const positionalBase = (ctx.args?.[0] ?? "").trim() || undefined;
       const explicitBase = readString(options, "base");
       const headRef = readString(options, "head") ?? "HEAD";
       const includeClean = readBool(options, "include-clean", "includeClean");
       const maxItems = readInt(options, ["max-items", "maxItems"], 40);
-      const tokenBudget = readInt(options, ["token-budget", "tokenBudget", "max-tokens", "maxTokens"], 4000);
-      const format = resolveBriefFormat(options, ctx.global, "markdown");
-      if (!["markdown", "text", "json", "slack"].includes(format)) throw new CommandError("--format must be markdown, text, json, or slack", EXIT_CODE.USAGE);
+      const tokenBudget = readCommandTokenBudget(options, 4000);
+      const format = readHistoryFormat(ctx, options);
 
       const workspace = ctx.pm_root ?? ".agents/pm";
       const cwd = process.cwd();
@@ -5239,20 +5215,10 @@ function registerCommands(api: ExtensionApi): void {
       });
 
       const outputPath = readString(options, "output");
-      if (format === "json") {
-        const output = `${JSON.stringify(summary, null, 2)}\n`;
-        if (outputPath) {
-          writeFileSync(outputPath, output, "utf-8");
-          return readOutputAwareResult(ctx, summary, { ok: true, format, output: outputPath, verdict: summary.verdict, itemsChanged: summary.totals.itemsChanged, truncated: summary.truncated ?? false });
-        }
-        return readOutputAwareResult(ctx, summary, renderedCommandResult(output));
-      }
-      const output = format === "text" ? renderTextDivergence(summary) : format === "slack" ? renderSlackDivergence(summary) : renderMarkdownDivergence(summary);
-      if (outputPath) {
-        writeFileSync(outputPath, output, "utf-8");
-        return readOutputAwareResult(ctx, summary, { ok: true, format, output: outputPath, verdict: summary.verdict, itemsChanged: summary.totals.itemsChanged, truncated: summary.truncated ?? false });
-      }
-      return readOutputAwareResult(ctx, summary, renderedCommandResult(output));
+      const output = renderHistoryDocument(summary, format, DIVERGENCE_RENDERERS);
+      return deliverBriefDocument(ctx, summary, output, format, outputPath, () => ({
+        verdict: summary.verdict, itemsChanged: summary.totals.itemsChanged, truncated: summary.truncated ?? false,
+      }));
     },
   });
   api.registerCommand({
@@ -5266,15 +5232,10 @@ function registerCommands(api: ExtensionApi): void {
       { long: "--limit", value_name: "n", description: "Maximum pairs to report after ranking (default: 20)", type: "string" },
       { long: "--status", value_name: "status", description: "Statuses to consider as scan candidates, comma-separated (default: all)", type: "string" },
       { long: "--since", value_name: "ISO", description: "Post-merge mode: only scan items whose created_at is at or after this ISO 8601 timestamp", type: "string" },
-      { long: "--format", value_name: "format", description: "Output format: text, json, or markdown (default: text)", type: "string" },
-      { long: "--output", value_name: "file", description: "Write output to a file", type: "string" },
+      ...GOVERNANCE_OUTPUT_FLAGS.map(flag => ({ ...flag })),
     ],
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
-      const format = (readString(options, "format") ?? (readBool(options, "json") ? "json" : "text")).toLowerCase();
-      if (format !== "text" && format !== "json" && format !== "markdown") throw new CommandError("--format must be text, json, or markdown", EXIT_CODE.USAGE);
-      const threshold = parseDuplicateThreshold(readString(options, "threshold"), 0.6);
+      const { options, format, threshold } = readGovernanceOptions(ctx);
       const limit = readNonNegativeInt(options, ["limit"], 20);
       if (limit <= 0) throw new CommandError("--limit must be a positive integer", EXIT_CODE.USAGE);
       const statuses = asArray(options.status);
@@ -5306,22 +5267,10 @@ function registerCommands(api: ExtensionApi): void {
         threshold, limit, statuses, since, generatedAt: new Date().toISOString(), candidates,
       });
 
-      if (format === "json") {
-        const output = `${JSON.stringify(summary, null, 2)}\n`;
-        const outputPath = readString(options, "output");
-        if (outputPath) {
-          writeFileSync(outputPath, output, "utf-8");
-          return readOutputAwareResult(ctx, summary, { ok: true, format, output: outputPath, count: summary.count, scanned: summary.scanned });
-        }
-        return readOutputAwareResult(ctx, summary, renderedCommandResult(output));
-      }
-      const output = format === "markdown" ? renderMarkdownDuplicates(summary) : renderTextDuplicates(summary);
-      const outputPath = readString(options, "output");
-      if (outputPath) {
-        writeFileSync(outputPath, output, "utf-8");
-        return readOutputAwareResult(ctx, summary, { ok: true, format, output: outputPath, count: summary.count, scanned: summary.scanned });
-      }
-      return readOutputAwareResult(ctx, summary, renderedCommandResult(output));
+      const output = format === "json" ? jsonDocument(summary) : format === "markdown" ? renderMarkdownDuplicates(summary) : renderTextDuplicates(summary);
+      return deliverBriefDocument(ctx, summary, output, format, readString(options, "output"), () => ({
+        count: summary.count, scanned: summary.scanned,
+      }));
     },
   });
   api.registerCommand({
@@ -5333,15 +5282,10 @@ function registerCommands(api: ExtensionApi): void {
     flags: [
       { long: "--threshold", value_name: "0..1", description: "Similarity threshold for the duplicate-cluster scan (default: 0.6)", type: "string" },
       { long: "--stale-hours", value_name: "n", description: "Stale in-progress threshold in hours (default: 72)", type: "string" },
-      { long: "--format", value_name: "format", description: "Output format: text, json, or markdown (default: text)", type: "string" },
-      { long: "--output", value_name: "file", description: "Write output to a file", type: "string" },
+      ...GOVERNANCE_OUTPUT_FLAGS.map(flag => ({ ...flag })),
     ],
     async run(ctx: CommandHandlerContext) {
-      validateReadOnlyOutput(ctx);
-      const options = ctx.options as Record<string, unknown>;
-      const format = (readString(options, "format") ?? (readBool(options, "json") ? "json" : "text")).toLowerCase();
-      if (format !== "text" && format !== "json" && format !== "markdown") throw new CommandError("--format must be text, json, or markdown", EXIT_CODE.USAGE);
-      const threshold = parseDuplicateThreshold(readString(options, "threshold"), 0.6);
+      const { options, format, threshold } = readGovernanceOptions(ctx);
       const staleHours = readNonNegativeInt(options, ["stale-hours", "staleHours"], 72);
       const workspace = ctx.pm_root ?? ".agents/pm";
       const items = readPmItems(workspace);
@@ -5351,22 +5295,10 @@ function registerCommands(api: ExtensionApi): void {
         generatedAt: new Date().toISOString(),
         pmRoot: workspace,
       });
-      if (format === "json") {
-        const output = `${JSON.stringify(summary, null, 2)}\n`;
-        const outputPath = readString(options, "output");
-        if (outputPath) {
-          writeFileSync(outputPath, output, "utf-8");
-          return readOutputAwareResult(ctx, summary, { ok: true, format, output: outputPath, duplicates: summary.duplicateClustersTotal, stale: summary.staleInProgressTotal, storage: summary.storageFindingsTotal, secrets: summary.secretFindingsTotal });
-        }
-        return readOutputAwareResult(ctx, summary, renderedCommandResult(output));
-      }
-      const output = format === "markdown" ? renderMarkdownGovernance(summary) : renderTextGovernance(summary);
-      const outputPath = readString(options, "output");
-      if (outputPath) {
-        writeFileSync(outputPath, output, "utf-8");
-        return readOutputAwareResult(ctx, summary, { ok: true, format, output: outputPath, duplicates: summary.duplicateClustersTotal, stale: summary.staleInProgressTotal, storage: summary.storageFindingsTotal, secrets: summary.secretFindingsTotal });
-      }
-      return readOutputAwareResult(ctx, summary, renderedCommandResult(output));
+      const output = format === "json" ? jsonDocument(summary) : format === "markdown" ? renderMarkdownGovernance(summary) : renderTextGovernance(summary);
+      return deliverBriefDocument(ctx, summary, output, format, readString(options, "output"), () => ({
+        duplicates: summary.duplicateClustersTotal, stale: summary.staleInProgressTotal, storage: summary.storageFindingsTotal, secrets: summary.secretFindingsTotal,
+      }));
     },
   });
 }

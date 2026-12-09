@@ -1,28 +1,23 @@
+import { installBriefFixture, nativeWorkspace, noGitCli, prepareNoGitCli } from "./support/native-workspace.ts";
+import { briefHarness } from "./support/brief-activation.ts";
 import { testTime } from "./support/time.ts";
 import { testDepth } from "./support/depth.ts";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PmClient, getHistoryPath, estimatePmOutputTokens, readSettings, resolveRuntimeStatusRegistry } from "@unbrained/pm-cli/sdk";
-import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { buildDecisionFollowThroughBrief, readFollowThroughObservation, parseFollowThroughDeclaration, parseFollowThroughRequest, validateFollowThroughAccounting, FollowThroughError } from "../index.ts";
+import { buildDecisionFollowThroughBrief, readFollowThroughObservation, parseFollowThroughDeclaration, parseFollowThroughRequest, validateFollowThroughAccounting, FollowThroughError } from "../index.ts";
 import type { DecisionFollowThroughBrief, FollowThroughDeclaration, FollowThroughOutcome, FollowThroughRequest } from "../index.ts";
 
-const root = resolve(import.meta.dirname, "..");
 /** Typed failures retain concrete remedies and never become empty successful briefs. */
 function refusal(code: string) {
   return (error: unknown): boolean => { assert.ok(error instanceof FollowThroughError); assert.equal(error.code, code); assert.ok(error.remedy.length > 20); return true; };
 }
 /** A native no-git tracker; all mutations explicitly declare relationship and scope fields. */
 async function fixture(t: TestContext) {
-  const workspace = await mkdtemp(join(tmpdir(), "brief-follow-through-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  const pmRoot = join(workspace, ".agents/pm"); const client = new PmClient({ pmRoot, noExtensions: true, author: "fixture" });
-  await client.init("follow", { defaults: true, agentGuidance: "skip", mergeFence: false });
+  const { workspace, pmRoot, client } = await nativeWorkspace(t, "brief-follow-through-", "follow");
   await client.schemaAddField("brief_follow_through", { type: "object" });
   const scope = { unset: ["parent", "sprint", "release"] as ("parent" | "sprint" | "release")[], clearDeps: true };
   const create = async (title: string, extra: Parameters<PmClient["create"]>[0] = {}) => (await client.create({ title, type: "Task", ...scope, ...extra, unset: scope.unset.filter(field => extra[field] === undefined) })).item.id;
@@ -244,34 +239,41 @@ test("seeded 500 native operation sequences model replays, CRLF, every consumed 
   t.diagnostic(JSON.stringify({ seed: "0x5eed1029", sequences: testDepth(500), operations, historicalReplays: replays, customStatuses: statuses.length }));
 });
 
+/** Interleave peer writes around real SDK reads while leaving the underlying snapshot path intact. */
+function competingReader(pmRoot: string, before: (ordinal: number) => Promise<void>, after: (ordinal: number) => Promise<void>): PmClient {
+  const competing = new PmClient({ pmRoot, author: "peer", noExtensions: true });
+  const read = competing.listAllComplete.bind(competing);
+  let reads = 0;
+  competing.listAllComplete = async options => {
+    const ordinal = reads++;
+    await before(ordinal);
+    const result = await read(options);
+    await after(ordinal);
+    return result;
+  };
+  return competing;
+}
+
 test("interleavings at both native read boundaries refuse stale output and report the peer state on retry", async t => {
   const f = await fixture(t);
   for (const boundary of [0, 1, 2, 3, 4]) {
-    const competing = new PmClient({ pmRoot: f.pmRoot, author: "peer", noExtensions: true });
-    const read = competing.listAllComplete.bind(competing); let reads = 0;
-    competing.listAllComplete = async options => {
-      const ordinal = reads++;
+    const competing = competingReader(f.pmRoot, async ordinal => {
       if (boundary === 2 && ordinal === 1) await f.update(f.action, { description: `Peer before read ${boundary}` });
       if (boundary === 3 && ordinal === 1) await f.client.comments(f.observed, { add: `Peer history before read ${boundary}` });
-      const result = await read(options);
+    }, async ordinal => {
       if (boundary === 0 && ordinal === 0) await f.update(f.action, { description: `Peer after read ${boundary}` });
       if (boundary === 1 && ordinal === 0) await f.client.comments(f.observed, { add: `Peer history after read ${boundary}` });
       if (boundary === 4 && ordinal === 1) await f.client.comments(f.observed, { add: `Peer history after final snapshot ${boundary}` });
-      return result;
-    };
+    });
     await assert.rejects(buildDecisionFollowThroughBrief({ decision: f.decision, tokenBudget: 64000 }, { pmRoot: f.pmRoot, client: competing }), refusal("changed"));
     assert.equal((await f.brief()).outcomes[0].state, boundary === 0 ? "observed" : "unsupported");
   }
   for (const boundary of [0, 1]) {
-    const competing = new PmClient({ pmRoot: f.pmRoot, author: "peer", noExtensions: true });
-    const read = competing.listAllComplete.bind(competing); let reads = 0;
-    competing.listAllComplete = async options => {
-      const ordinal = reads++;
+    const competing = competingReader(f.pmRoot, async ordinal => {
       if (boundary === 1 && ordinal === 1) await f.update(f.observed, { actualResult: "Changed before reread" });
-      const result = await read(options);
+    }, async ordinal => {
       if (boundary === 0 && ordinal === 0) await f.update(f.observed, { actualResult: "Changed after read" });
-      return result;
-    };
+    });
     await assert.rejects(readFollowThroughObservation(f.observed, { pmRoot: f.pmRoot, client: competing }), refusal("changed"));
     assert.match((await readFollowThroughObservation(f.observed, f.options)).revision, /^[a-f0-9]{64}$/);
   }
@@ -315,11 +317,9 @@ test("configured status roles handle arbitrary custom names and misleading built
 test("real native non-git CLI emits JSON/TOON and injected handlers share the schema and remedies", async t => {
   const f = await fixture(t);
   await f.store({ version: 1, adopted: true, outcomes: Array.from({ length: 20 }, (_, index) => ({ ...structuredClone(f.outcomes[index % 4]), id: `outcome-${index}`, expected: "Long declared consequence. 測定😀\r\n".repeat(100) })) });
-  const extensionRoot = join(f.pmRoot, "extensions/pm-brief"); await mkdir(extensionRoot, { recursive: true });
-  for (const file of ["manifest.json", "package.json"]) await cp(join(root, file), join(extensionRoot, file));
-  await cp(join(root, "dist"), join(extensionRoot, "dist"), { recursive: true }); await symlink(join(root, "node_modules"), join(extensionRoot, "node_modules"));
-  await mkdir(join(f.workspace, "bin")); await symlink(process.execPath, join(f.workspace, "bin/node")); await mkdir(join(f.workspace, "home"));
-  const run = (args: string[]) => spawnSync(process.execPath, [join(root, "node_modules/@unbrained/pm-cli/dist/cli.js"), "--pm-path", f.pmRoot, ...args], { cwd: f.workspace, env: { ...process.env, PATH: join(f.workspace, "bin"), GIT_CEILING_DIRECTORIES: dirname(f.workspace), HOME: join(f.workspace, "home") }, encoding: "utf8", timeout: testTime(120000) });
+  await installBriefFixture(f.pmRoot);
+  await prepareNoGitCli(f.workspace);
+  const run = noGitCli(f.workspace, f.pmRoot, 120000);
   const before = await snapshot(f.pmRoot);
   for (const format of ["json", "toon"]) {
     const result = run([...(format === "json" ? ["--json"] : []), "brief", "follow-through", f.decision]);
@@ -333,8 +333,7 @@ test("real native non-git CLI emits JSON/TOON and injected handlers share the sc
     const result = run(["--json", "brief", "follow-through", f.decision, ...suffix]); assert.equal(result.status, 2); assert.match(result.stdout + result.stderr, /follow_through_(invalid|budget)/);
   }
   assert.deepEqual(await snapshot(f.pmRoot), before);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-brief", capabilities: ["commands", "services", "schema"] });
-  t.after(() => harness.deactivate());
+  const harness = await briefHarness(t);
   const registered = await harness.runCommand({ command: "brief follow-through", args: [f.decision], pmRoot: f.pmRoot, options: { tokenBudget: "64000" } });
   assert.equal((registered.result as DecisionFollowThroughBrief).outcomes[0].state, "observed");
   assert.deepEqual((await harness.runCommand({ command: "brief observation", args: [f.observed], pmRoot: f.pmRoot })).result, f.positive);

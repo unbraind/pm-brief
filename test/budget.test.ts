@@ -215,7 +215,7 @@ test("focus-only minimal briefs retain an ID and missing focus warnings disclose
 
 
 test("escaped and Unicode display fields use UTF-8 estimates, and rendering leaves input unchanged", () => {
-  const items = fixture(12, 0).map((item) => ({ ...item, title: '\"\n😀'.repeat(600) }));
+  const items = fixture(12, 0).map((item) => ({ ...item, title: '"\n😀'.repeat(600) }));
   for (const format of formats) checkBudget(items, { generatedAt, format, tokenBudget: 1000 });
   const brief = buildBrief(items, { generatedAt, tokenBudget: 1000, format: "markdown" });
   const snapshot = JSON.stringify(brief);

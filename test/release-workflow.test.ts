@@ -80,3 +80,14 @@ test('thin caller has no obsolete local release implementation artefacts', () =>
   const manifest = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
   assert.equal(manifest.scripts['release:alert'], 'bash scripts/alert-on-release-failure.sh');
 });
+
+test('the release gate runs the canonical quality launchers before building', () => {
+  const { scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
+  assert.equal(scripts.lint, 'node scripts/lint.ts');
+  assert.equal(scripts.duplication, 'node scripts/duplication-gate.ts');
+  const steps = scripts['release:check'].split(' && ');
+  const lint = steps.indexOf('npm run lint');
+  assert.ok(lint > steps.indexOf('npm run typecheck'));
+  assert.equal(steps[lint + 1], 'npm run duplication');
+  assert.ok(steps.indexOf('npm run build') > lint + 1);
+});
