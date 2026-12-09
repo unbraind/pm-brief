@@ -6,15 +6,17 @@ status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-brief#270"
 created_at: "2026-12-09T09:54:05.214Z"
-updated_at: "2026-12-09T10:19:09.074Z"
+updated_at: "2026-12-09T10:27:45.121Z"
 author: codex-agent
-comments[6]{created_at,author,text}:
+comments[8]{created_at,author,text}:
   "2026-12-09T09:54:09.677Z",codex-agent,"Use the pm-memory launcher and release-order pattern without copying policy. The existing pm-ops pin exports both gates. Add only its optional lint and duplication tool peers, measure the clean baseline, and preserve the CLI and test contracts."
   "2026-12-09T09:54:47.956Z",codex-agent,"Baseline with the configured canonical gates: ESLint reported 2 errors and 0 warnings. jscpd found 113 clone pairs covering 767 of 19,535 lines (3.9263%) at the 0% threshold and default token minimum."
   "2026-12-09T10:08:35.599Z",codex-agent,"Canonical adoption removed both ESLint errors and all 113 clone pairs by sharing request guards, renderers, CLI report handling, and native test fixture setup. No suppressions or scan exclusions. The release wiring test failed when only the lint and duplication steps were removed in a disposable copy. On original sources with the gates installed, lint and duplication both exited 1 with the same original findings. An independent comparison against origin/main matched 352 model, rendered-output, and budget-usage-error cases."
   "2026-12-09T10:17:53.622Z",codex-agent,"Isolated revert proofs: restoring just the quote escape in test/budget.test.ts produced one ESLint error; restoring the old local invocation helper in scripts/docstring-gate.ts produced one clone pair. The fixed copies passed again. The linked lint run passed, and both launchers also passed on Node 22.18.0. The production audit is clear. The unchanged development-only tar advisory has a separate pending toolchain update in pm-brief PR #266."
   "2026-12-09T10:18:24.720Z",codex-agent,"All 585 affected tests passed at full model depth, with zero skipped, under an isolated Git home. Typecheck, test typecheck, docstrings, lint and duplication passed. The full-file coverage suite will also run through the npm and Bun release gates at the existing CI quick depth and unchanged thresholds. Existing CI workflows already invoke release:check and need no workflow change."
   "2026-12-09T10:19:09.074Z",codex-agent,"Validation split per the task budget: local full-depth affected tests and standalone quality gates, with the full package test suite, coverage, and end-to-end release gate left to exact-head CI. Normal CI runs the npm gate. The existing CI Deep workflow retains both npm and Bun release gates without changes."
+  "2026-12-09T10:23:02.074Z",codex-agent,DeepScan on the first PR head reported 11 unused imports or declarations in four edited test files. The dashboard confirmed each finding. Remove those bindings with no changes to fixture construction or assertions. Also remove the unused destructured fixture fields found by the same strict compiler scan.
+  "2026-12-09T10:27:42.540Z",codex-agent,"Review follow-up passed all 428 tests across brief, disclosure, relationship shapes, and SDK semantics, with zero skipped. Strict compiler unused diagnostics went from 15 in the edited files to zero, covering all 11 DeepScan findings. One unrelated pre-existing diagnostic remains outside the edited files. ESLint, 0% jscpd, source and test typechecks, and the Bun quality launchers passed again. Keep the item open and released."
 files[32]{path,scope}:
   action.ts,project
   follow-through.ts,project
@@ -48,7 +50,7 @@ files[32]{path,scope}:
   test/support/native-workspace.ts,project
   test/support/refusal.ts,project
   test/tracker-import-identity.test.ts,project
-tests[7]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+tests[8]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   npm run lint,project,codex-agent,"2026-12-09T10:08:38.111Z",local_mutation,quality/lint-duplication-gates-270
   npm run duplication,project,codex-agent,"2026-12-09T10:08:38.111Z",local_mutation,quality/lint-duplication-gates-270
   npm run typecheck,project,codex-agent,"2026-12-09T10:08:38.111Z",local_mutation,quality/lint-duplication-gates-270
@@ -56,6 +58,7 @@ tests[7]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/action.test.ts test/alternatives.test.ts test/brief.test.ts test/budget.test.ts test/coverage-gaps.test.ts test/disclosure.test.ts test/docstring-gate.test.ts test/follow-through.test.ts test/handoff-coverage.test.ts test/handoff-repair.test.ts test/handoff.test.ts test/prepare-merge-driver.test.ts test/relationship-shapes.test.ts test/release-workflow.test.ts test/sdk-semantics.test.ts test/tracker-import-identity.test.ts,project,codex-agent,"2026-12-09T10:08:38.111Z",local_mutation,quality/lint-duplication-gates-270
   "npm run release:check",project,codex-agent,"2026-12-09T10:08:38.111Z",local_mutation,quality/lint-duplication-gates-270
   "bun run release:check",project,codex-agent,"2026-12-09T10:08:38.111Z",local_mutation,quality/lint-duplication-gates-270
+  node --test --test-concurrency=2 test/brief.test.ts test/disclosure.test.ts test/relationship-shapes.test.ts test/sdk-semantics.test.ts,project,codex-agent,"2026-12-09T10:23:04.855Z",local_mutation,quality/lint-duplication-gates-270
 docs[1]{path,scope,note}:
   CHANGELOG.md,project,Regenerated package changelog
 github_number: 270

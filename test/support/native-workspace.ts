@@ -8,9 +8,14 @@ import { testTime } from "./time.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 
+/** Allocate a disposable directory outside the package checkout. */
+export function temporaryWorkspace(prefix: string): Promise<string> {
+  return mkdtemp(join(tmpdir(), prefix));
+}
+
 /** Initialize a disposable non-git tracker, optionally pinning the client's cwd. */
 export async function nativeWorkspace(t: TestContext, prefix: string, project: string, pinCwd = false) {
-  const workspace = await mkdtemp(join(tmpdir(), prefix));
+  const workspace = await temporaryWorkspace(prefix);
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const pmRoot = join(workspace, ".agents/pm");
   const client = new PmClient({ ...(pinCwd ? { cwd: workspace } : {}), pmRoot, noExtensions: true, author: "fixture" });

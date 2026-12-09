@@ -1,16 +1,14 @@
-import { installBriefFixture, noGitCli, prepareNoGitCli } from "./support/native-workspace.ts";
+import { installBriefFixture, noGitCli, prepareNoGitCli, temporaryWorkspace } from "./support/native-workspace.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { PmClient, locateItem, estimatePmOutputTokens } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { buildBrief, buildDisclosureBrief, renderDisclosureBrief, parseDisclosurePolicy, DisclosureError } from "../index.ts";
 import type { AgentBrief, DisclosurePolicy, DisclosureResult, DisclosureProfile } from "../index.ts";
 
-const root = resolve(import.meta.dirname, "..");
-const workspace = await mkdtemp(join(tmpdir(), "brief-disclosure-"));
+const workspace = await temporaryWorkspace("brief-disclosure-");
 const pmRoot = join(workspace, ".agents/pm");
 const client = new PmClient({ pmRoot, author: "fixture", noExtensions: true });
 const synthetic = `ghp_${"SYNTHETIC".repeat(5)}`;
@@ -164,13 +162,13 @@ test("certified SDK read is read-only in a plain tracker and corrupt source refu
   const saved = await readFile(located.itemPath, "utf8");
   try { await writeFile(located.itemPath, "invalid tracker record"); await assert.rejects(buildDisclosureBrief({ profile: "public" }, { pmRoot }), refusal("tracker")); }
   finally { await writeFile(located.itemPath, saved); }
-  const empty = await mkdtemp(join(tmpdir(), "brief-disclosure-empty-"));
+  const empty = await temporaryWorkspace("brief-disclosure-empty-");
   try { await assert.rejects(buildDisclosureBrief({ profile: "public" }, { pmRoot: join(empty, ".agents/pm") }), refusal("tracker")); }
   finally { await rm(empty, { recursive: true }); }
 });
 
 test("native source guard removes credentials before truncation and omits secret-bearing identities", async () => {
-  const scratch = await mkdtemp(join(tmpdir(), "brief-disclosure-source-"));
+  const scratch = await temporaryWorkspace("brief-disclosure-source-");
   const tracker = join(scratch, ".agents/pm"); const native = new PmClient({ pmRoot: tracker, noExtensions: true, author: "fixture" });
   try {
     await native.init("safe", { defaults: true, agentGuidance: "skip", mergeFence: false });
@@ -224,7 +222,7 @@ test("native command harness retains typed policy, control and tracker refusals"
     await assert.rejects(harness.runCommand({ command: "brief disclose", pmRoot, options: { audience: "public", dryRun: "yes" } }), /disclosure invalid/);
     const unexpected = DisclosureError.from(new Error(synthetic)); assert.equal(unexpected.code, "tracker"); assert.ok(!JSON.stringify(unexpected).includes(synthetic));
     assert.equal(DisclosureError.from(unexpected), unexpected);
-    const scratch = await mkdtemp(join(tmpdir(), "brief-disclosure-harness-"));
+    const scratch = await temporaryWorkspace("brief-disclosure-harness-");
     try { await assert.rejects(harness.runCommand({ command: "brief disclose", pmRoot: join(scratch, ".agents/pm"), options: { audience: "public" } }), /disclosure tracker/); }
     finally { await rm(scratch, { recursive: true }); }
   } finally { await harness.deactivate(); }
