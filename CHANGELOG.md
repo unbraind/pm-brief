@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2026.12.11 - 2026-12-11
 
 ### Dependencies
 
-- Bump the pm-toolchain group across 1 directory with 4 updates
+- Bump the pm-toolchain group across 1 directory with 4 updates ([#266](https://github.com/unbraind/pm-brief/pull/266))
 
 ## 2026.12.9 - 2026-12-09
 
