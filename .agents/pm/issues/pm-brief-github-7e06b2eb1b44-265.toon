@@ -1,0 +1,25 @@
+id: pm-brief-github-7e06b2eb1b44-265
+title: Daily gated issue sync is failing
+description: "GH issue #265: https://github.com/unbraind/pm-brief/issues/265 · author @github-actions[bot] · state reason completed · created 2026-12-06T12:09:39Z · updated 2026-12-11T11:50:11Z"
+type: Issue
+status: closed
+priority: 2
+tags[3]: "gh:unbraind/pm-brief#265","github_author:github-actions[bot]",release-failure
+created_at: "2026-12-06T12:09:39Z"
+updated_at: "2026-12-11T19:47:25.825Z"
+closed_at: "2026-12-11T11:50:11Z"
+completed_at: "2026-12-11T11:50:11Z"
+author: pm-github
+release: v2026.12.11
+close_reason: "Closed on GitHub as completed on 2026-12-11T11:50:11Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-11T11:50:11Z"
+github_closed_at: "2026-12-11T11:50:11Z"
+github_created_at: "2026-12-06T12:09:39Z"
+github_link_only: false
+github_number: 265
+github_release: v2026.12.11
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-11T11:50:11Z"
+github_url: "https://github.com/unbraind/pm-brief/issues/265"
+body: "<!-- pm-github-sync-status -->\n\npm CLI 2026.12.1 is newer than the newest host this pm-github release was tested with (2026.11.22); continuing. If the apply step fails, move the workflow pin to a newer pm-github release.\n\nFailing step: Check caller changelog policy\nRun URL: https://github.com/unbraind/pm-brief/actions/runs/48616747194/attempts/1\nRules: none\n\n\n---\n\n### GitHub comments (1)\n\n> **@coderabbitai[bot]** (2026-12-06T12:10:04Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-brief#240 - Pin pm-github 2026.11.25 so the gated sync works with the installed pm CLI again [merged]\n> unbraind/pm-brief#165 - Close 6 tracker items already delivered on main [merged]\n> unbraind/pm-brief#261 - Bound seeded handoff repair model runtime [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!"
