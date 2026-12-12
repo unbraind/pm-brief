@@ -1,0 +1,25 @@
+id: pm-brief-github-7e06b2eb1b44-259
+title: Daily Release workflow is failing
+description: "GH issue #259: https://github.com/unbraind/pm-brief/issues/259 · author @github-actions[bot] · state reason completed · created 2026-12-05T13:14:47Z · updated 2026-12-05T22:52:27Z"
+type: Issue
+status: closed
+priority: 2
+tags[3]: "gh:unbraind/pm-brief#259","github_author:github-actions[bot]",release-failure
+created_at: "2026-12-05T13:14:47Z"
+updated_at: "2026-12-11T19:47:25.619Z"
+closed_at: "2026-12-05T22:52:27Z"
+completed_at: "2026-12-05T22:52:27Z"
+author: pm-github
+release: v2026.12.08
+close_reason: "Closed on GitHub as completed on 2026-12-05T22:52:27Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-05T22:52:27Z"
+github_closed_at: "2026-12-05T22:52:27Z"
+github_created_at: "2026-12-05T13:14:47Z"
+github_link_only: false
+github_number: 259
+github_release: v2026.12.08
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-05T22:52:27Z"
+github_url: "https://github.com/unbraind/pm-brief/issues/259"
+body: "The `release` job of the Daily Release workflow failed.\n\n- Failing job: `release`\n- Run URL: https://github.com/unbraind/pm-brief/actions/runs/47518689745\n- Commit: edb328abb67d437af576270bf47cce7a61146a94\n- Date (UTC): 2026-12-05T13:14:45Z\n\n\n---\n\n### GitHub comments (2)\n\n> **@github-actions[bot]** (2026-12-05T21:22:49Z)\n>\n> The `release` job of the Daily Release workflow failed.\n> \n> - Failing job: `release`\n> - Run URL: https://github.com/unbraind/pm-brief/actions/runs/47568005474\n> - Commit: c4b68d99742be85dd93555618ba5f7bb4181fc16\n> - Date (UTC): 2026-12-05T21:22:48Z\n> \n\n> **@unbraind** (2026-12-05T22:52:26Z)\n>\n> Resolved: the release gate timed out on the seeded handoff model test (#260). #261 bounded it (full depth 1,041 s → 199 s locally, identical operation coverage), and v2026.12.05 is now published to GitHub and npm."

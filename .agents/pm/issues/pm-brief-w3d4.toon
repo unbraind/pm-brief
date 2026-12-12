@@ -2,13 +2,16 @@ id: pm-brief-w3d4
 title: Bound seeded handoff repair model runtime
 description: Keep the fixed-seed 500-sequence handoff repair model and full native source-state checks while bounding fixture growth in the daily release gate.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-brief#260"
 created_at: "2026-12-05T18:27:59.667Z"
-updated_at: "2026-12-05T19:18:32.386Z"
+updated_at: "2026-12-11T19:47:26.349Z"
+closed_at: "2026-12-05T20:24:07Z"
+completed_at: "2026-12-05T20:24:07Z"
 author: codex-sol
-comments[7]{created_at,author,text}:
+comments[8]{created_at,author,text}:
+  "2026-12-05T14:36:29Z","coderabbitai[bot]","<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated issue plan by CodeRabbit -->\n\n<details>\n<summary>⚠️ Possible Duplicate Issue(s)</summary>\n<dl>\n<dd>\n<br>\n\n- https://github.com/unbraind/pm-brief/issues/259\n</dd>\n</dl>\n</details>\n<details>\n<summary>🔗 Related PRs</summary>\n<dl>\n<dd>\n<br>\n\nunbraind/pm-brief#226 - ci: consolidate quick PR gates and preserve Windows audit checks [closed]\n</dd>\n</dl>\n</details>\n\n---\n<details>\n<summary>📝 Issue Planner</summary>\n<dl>\n<dd>\n<br>\n\n<sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n\n- [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n</dd>\n</dl>\n</details>\n\n\n---\n<details>\n<summary> 🧪 Issue enrichment is currently in open beta.</summary>\n<dl>\n<dd>\n<br>\n\n\nYou can configure auto-planning by selecting labels in the issue_enrichment configuration.\n\nTo disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n```yaml\nissue_enrichment:\n  auto_enrich:\n    enabled: false\n```\n</dd>\n</dl>\n</details>\n\n💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n<!-- pm-github:comment:7439709637 -->"
   "2026-12-05T18:28:12.058Z",codex-sol,Issue #260 reports 539 s locally at full depth and 815 s then a 900 s timeout on the hosted release runner. Establishing a comparable local full-file baseline with per-operation and replay diagnostics before capping fixture history. The native source-state oracle and regression mutation check remain in scope.
   "2026-12-05T18:33:51.219Z",codex-sol,"The model now rotates the whole native tracker every 25 sequences, carrying the original RNG and only bounded source values that can make repeated operations no-ops. It primes later packets with a genuine renewal for same-packet replays and independently checks the first mutation of each kind against an initial-only packet. Aged coverage requires five prior renewals. The oracle still compares all three full SDK source rows."
   "2026-12-05T18:37:48.196Z",codex-sol,"Revert proof: temporarily omitted files and updated_at from native revision hashing so the link write timestamp could not hide the missing file detection. PM_TEST_DEPTH=quick node --test --test-name-pattern=\"seeded model\" test/handoff-repair.test.ts exited 1 with AssertionError: seed 0x5eed2025 sequence 0 (expected one stale group, got zero). The production source was restored and has no diff."
@@ -24,6 +27,14 @@ tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   env PM_TEST_DEPTH=quick node --test test/handoff-repair.test.ts,project,300,codex-sol,"2026-12-05T18:32:44.208Z",local_mutation,fix/260-bound-handoff-model
 docs[1]{path,scope}:
   docs/handoff-repair-validation.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-05T20:24:07Z; closing PR https://github.com/unbraind/pm-brief/pull/261 (\"Bound seeded handoff repair model runtime\")"
+github_closed_at: "2026-12-05T20:24:07Z"
+github_created_at: "2026-12-05T14:36:05Z"
+github_link_only: false
 github_number: 260
+github_release: v2026.12.05
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-05T20:24:07Z"
 github_url: "https://github.com/unbraind/pm-brief/issues/260"
 body: ""
