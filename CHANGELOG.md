@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026.12.12 - 2026-12-12
+
+### Fixed
+
+- Adopt the canonical fleet ESLint and duplication gates ([pm-brief-gh270](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-gh270.toon))
+- Keep exported brief workspace paths portable ([pm-brief-gh268](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-gh268.toon))
+- Bound seeded handoff repair model runtime ([pm-brief-w3d4](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-w3d4.toon))
+- Shared delivery PR \#192 is duplicated as importer identity and blocks gated sync ([pm-brief-github-7e06b2eb1b44-213](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-213.toon))
+- Replace future-date empty-window fixture blocking PM .25 toolchain CI ([pm-brief-github-7e06b2eb1b44-193](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-193.toon))
+
+### Closed
+
+- Closed: Daily gated issue sync is failing ([pm-brief-github-7e06b2eb1b44-265](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-265.toon))
+- Closed: Daily Release workflow is failing ([pm-brief-github-7e06b2eb1b44-259](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-259.toon))
+- Closed: Daily Release workflow is failing ([pm-brief-github-7e06b2eb1b44-187](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-187.toon))
+- Closed: Point the npm homepage at the package's website and link the author ([pm-brief-github-7e06b2eb1b44-184](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-184.toon))
+- Closed: Daily Release workflow is failing ([pm-brief-github-7e06b2eb1b44-182](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-182.toon))
+
 ## 2026.12.11 - 2026-12-11
 
 ### Dependencies
