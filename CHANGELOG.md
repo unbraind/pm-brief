@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.14 - 2026-12-14
+
+### Closed
+
+- Closed: Gated issue sync \#224 rewrites the published 2026.11.26 changelog section ([pm-brief-github-7e06b2eb1b44-253](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-253.toon))
+
 ## 2026.12.13 - 2026-12-13
 
 ### Dependencies
