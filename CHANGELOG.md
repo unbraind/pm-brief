@@ -70,7 +70,7 @@ No changes.
 - Bump @unbrained/pm-cli ([#256](https://github.com/unbraind/pm-brief/pull/256))
 - Bump the pm-toolchain group with 4 updates ([#255](https://github.com/unbraind/pm-brief/pull/255))
 
-## 2026.11.29 - 2026-12-01
+## 2026.11.29 - 2026-11-29
 
 ### Dependencies
 
@@ -356,7 +356,7 @@ No changes.
 - Bump pm-changelog from 2026.9.6 to 2026.9.9 ([#114](https://github.com/unbraind/pm-brief/pull/114))
 - Bump @types/node from 26.4.1 to 26.5.1 ([#115](https://github.com/unbraind/pm-brief/pull/115))
 
-## 2026.9.11 - 2026-09-11
+## 2026.9.11
 
 ### Other
 

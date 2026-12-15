@@ -1,0 +1,22 @@
+id: pm-brief-pqf2
+title: Restore the published release changelog sections
+description: Batch 2 of pm-changelog issue 525. Restore the exact original tag sections and preserve every published reference and every other release section.
+type: Chore
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-changelog#525"
+created_at: "2026-12-15T12:37:05.970Z"
+updated_at: "2026-12-15T12:53:08.623Z"
+author: codex-agent
+comments[2]{created_at,author,text}:
+  "2026-12-15T12:37:39.673Z",codex-agent,Reproduced shifted release headings on current main by comparing first-parent tags with their own changelog sections. Pin pm-changelog 2026.12.15 and use the exact original tag for each reviewed section with an empty relocation map. Preserve every published reference and the other release blocks.
+  "2026-12-15T12:53:02.501Z",codex-agent,"Isolated behavioral revert: reverting just the changelog made all 2 tag assertions fail. Restoring it passed each. Removing only the override map made changelog:check exit 1 on the published changes, and restoring the map passed. Pinned PM linked test passed. Preview receipts matched across npm, Bun, PM JSON and decoded TOON. Byte audit against main: empty original-tag diffs: 2 empty other-published-section diffs: 82 preserved URL occurrences: 172 distinct URLs: 172. Typecheck, lint, build and test build passed. Targeted Node run: tests 360,pass 360,fail 0,skipped 0."
+files[3]{path,scope}:
+  package-lock.json,project
+  package.json,project
+  test/project-published-restoration.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/project-published-restoration.test.ts,project,codex-agent,"2026-12-15T12:38:12.131Z",local_mutation,fix/changelog-relocations-525-1215
+docs[1]{path,scope}:
+  CHANGELOG.md,project
+body: ""
