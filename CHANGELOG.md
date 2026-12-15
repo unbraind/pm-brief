@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Restore the published release changelog sections ([pm-brief-pqf2](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/chores/pm-brief-pqf2.toon))
+
 ## 2026.12.15 - 2026-12-15
 
 ### Dependencies
