@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.15 - 2026-12-15
+
+### Dependencies
+
+- Bump the dependencies group across 1 directory with 3 updates ([#283](https://github.com/unbraind/pm-brief/pull/283))
+- Bump pm-github ([#282](https://github.com/unbraind/pm-brief/pull/282))
+
 ## 2026.12.14 - 2026-12-14
 
 ### Closed
