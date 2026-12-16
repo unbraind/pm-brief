@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026.12.16 - 2026-12-16
 
 ### Other
 
 - Restore the published release changelog sections ([pm-brief-pqf2](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/chores/pm-brief-pqf2.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 3 updates ([#287](https://github.com/unbraind/pm-brief/pull/287))
 
 ## 2026.12.15 - 2026-12-15
 
