@@ -1,0 +1,24 @@
+id: pm-brief-github-7e06b2eb1b44-297
+title: Daily Release workflow is failing
+description: "GH issue #297: https://github.com/unbraind/pm-brief/issues/297 · author @github-actions[bot] · state reason completed · created 2026-12-18T07:58:02Z · updated 2026-12-18T08:24:29Z"
+type: Issue
+status: closed
+priority: 2
+tags[3]: "gh:unbraind/pm-brief#297","github_author:github-actions[bot]",release-failure
+created_at: "2026-12-18T07:58:02Z"
+updated_at: "2026-12-18T10:14:21.210Z"
+closed_at: "2026-12-18T08:24:29Z"
+completed_at: "2026-12-18T08:24:29Z"
+author: pm-github
+close_reason: "Closed on GitHub as completed on 2026-12-18T08:24:29Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-18T08:24:29Z"
+github_closed_at: "2026-12-18T08:24:29Z"
+github_created_at: "2026-12-18T07:58:02Z"
+github_link_only: false
+github_number: 297
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-18T08:24:29Z"
+github_url: "https://github.com/unbraind/pm-brief/issues/297"
+body: "The `release` job of the Daily Release workflow failed.\n\n- Failing job: `release`\n- Run URL: https://github.com/unbraind/pm-brief/actions/runs/50245668849\n- Commit: cc1acf9cd1607a44216d7a6f1f1865e26f2890a4\n- Date (UTC): 2026-12-18T07:58:00Z\n\n\n---\n\n### GitHub comments (2)\n\n> **@coderabbitai[bot]** (2026-12-18T07:58:46Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-brief#222 - ci: finish reusable release caller cleanup [closed]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n> **@unbraind** (2026-12-18T08:24:28Z)\n>\n> The 07:08Z scheduled run started before release PR #296 merged (07:23Z), so its release job failed. The next Daily Release run on the merge commit 2997f31 (https://github.com/unbraind/pm-brief/actions/runs/50253847547) passed reconcile, release and verify_bun. GitHub release v2026.12.18 was published at 08:13:52Z, and npm serves pm-brief@2026.12.18. No further action is needed."
