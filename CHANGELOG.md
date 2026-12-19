@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026.12.19 - 2026-12-19
+
+### Closed
+
+- Closed: Daily Release workflow is failing ([pm-brief-github-7e06b2eb1b44-297](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-297.toon))
+
+### Dependencies
+
+- Bump @babel/eslint-parser ([#300](https://github.com/unbraind/pm-brief/pull/300))
+- Bump the pm-toolchain group with 2 updates ([#299](https://github.com/unbraind/pm-brief/pull/299))
+
 ## 2026.12.18 - 2026-12-18
 
 ### Dependencies
