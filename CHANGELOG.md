@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.21 - 2026-12-21
+
+### Closed
+
+- Closed: Daily Release workflow is failing ([pm-brief-github-7e06b2eb1b44-307](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-github-7e06b2eb1b44-307.toon))
+
 ## 2026.12.20 - 2026-12-20
 
 ### Dependencies
