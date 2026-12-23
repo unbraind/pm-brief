@@ -96,6 +96,8 @@ jobs:
       - name: Check documentation and tracker changes
         if: steps.changes.outputs.code != 'true'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           npm run changelog:check
@@ -106,16 +108,22 @@ jobs:
 
       - name: Accept packed documentation changes
         if: steps.changes.outputs.code != 'true' && matrix.node-version == 26
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           npm run accept:packed
           node --test test/read-output-host.test.ts
 
       - name: Engines floor tests
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 22
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm test
 
       - name: Quick npm release gate
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm run release:check
 
       # Packed acceptance already covers Bun project/global installs and bunx.
@@ -188,6 +196,8 @@ jobs:
       - name: Check documentation and tracker changes
         if: steps.changes.outputs.code != 'true'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           node node_modules/@unbrained/pm-cli/dist/cli.js health --strict-exit --require-merge-drivers
