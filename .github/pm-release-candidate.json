@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "repository": "unbraind/pm-brief",
-  "baseSha": "3a7bbc8046d89668cd8fbfe5670cc0834bec1dd6",
-  "version": "2026.12.22",
-  "runId": 50987167183,
+  "baseSha": "e3b77d7a0f20436b94bd3206714de8061b6f6520",
+  "version": "2026.12.23",
+  "runId": 51262655608,
   "runAttempt": 1,
   "configDigest": "a07e2deabf5bb731b11c2ec72a8c6cddf5521bc19863eaf74b357e59d3eead9a"
 }
