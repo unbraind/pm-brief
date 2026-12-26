@@ -14,7 +14,7 @@ import { registerHandoffCommands } from "./handoff.ts";
 export { inspectHandoffRepair, renewHandoff, parseHandoffRenewal, previewHandoff, createHandoff, acknowledgeHandoff, inspectHandoff, parseHandoffContract, parseHandoffResponse, HandoffError } from "./handoff.ts";
 export type { HandoffCoveredEdge, HandoffCoveredEvidence, HandoffDependencySet, HandoffAcknowledgedGroup, HandoffRepair, HandoffRepairGroup, HandoffRepairChange, HandoffRenewal, HandoffRenewalGroup, HandoffContract, HandoffDocument, HandoffEvidence, HandoffOptions, HandoffPacket, HandoffPrompt, HandoffReceipt, HandoffRefusalCode, HandoffResponse, HandoffRevision, HandoffStatus } from "./handoff.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename as pathBasename, resolve as pathResolve, relative as pathRelative, sep as pathSep, isAbsolute as pathIsAbsolute } from "node:path";
 import { defineExtension } from "@unbrained/pm-cli/sdk/authoring";
@@ -3491,14 +3491,23 @@ export interface DivergenceSummary {
 
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
-/** `git rev-parse --show-toplevel`; throws CommandError if not a git repo. */
+/**
+ * `git rev-parse --show-toplevel`. Only `pm brief diverge` needs a repository, so without one the error says why this
+ * command cannot run and which one answers the question for a tracker that several agents share without Git.
+ */
 export function resolveRepoRoot(cwd: string): string {
-  const result = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf-8", maxBuffer: GIT_MAX_BUFFER });
-  if (result.status !== 0 || !result.stdout) {
-    const detail = result.stderr?.trim() || result.error?.message || "not a git repository";
-    throw new CommandError(`Unable to determine git repo root: ${detail}`, EXIT_CODE.USAGE);
-  }
-  return result.stdout.trim();
+  // The C locale keeps the one diagnostic that is recognized below in English.
+  const result = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf-8", maxBuffer: GIT_MAX_BUFFER, env: { ...process.env, LC_ALL: "C" } });
+  if (result.status === 0 && result.stdout) return result.stdout.trim();
+  const detail = result.stderr?.trim() || result.error?.message || `git gave no answer (exit ${result.status ?? result.signal})`;
+  // A missing folder also fails with ENOENT, and then Git may well be installed.
+  const missingGit = (result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" && existsSync(cwd);
+  const reason = missingGit ? "Git is not installed here" : /not a git repository/i.test(detail) ? "this folder is not in a Git repository" : undefined;
+  if (reason === undefined) throw new CommandError(`Unable to determine git repo root: ${detail}`, EXIT_CODE.USAGE);
+  throw new CommandError(
+    `pm brief diverge compares the trackers of two Git branches, but ${reason}. The other pm brief commands work without Git. To see what others changed in a shared tracker, run pm brief since with a checkpoint, for example pm brief since 1h.`,
+    EXIT_CODE.USAGE,
+  );
 }
 
 /** `git rev-parse --verify <ref>^{commit}`; throws CommandError naming the unknown ref. */

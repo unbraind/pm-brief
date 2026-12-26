@@ -1,0 +1,22 @@
+id: pm-brief-diverge-without-git
+title: pm brief diverge says why it needs Git and what to use without it
+description: "Without Git or outside a repository the command ended with 'Unable to determine git repo root: spawnSync git ENOENT'. That neither names the reason nor the command that works without Git."
+type: Issue
+status: closed
+priority: 2
+tags[2]: no-git,ux
+created_at: "2026-12-26T20:27:53.388Z"
+updated_at: "2026-12-26T20:27:59.291Z"
+closed_at: "2026-12-26T20:27:59.251Z"
+completed_at: "2026-12-26T20:27:59.251Z"
+author: claude-orchestrator
+acceptance_criteria: The error names the missing Git or the missing repository and pm brief since as the way without Git
+repro_steps: Run pm brief diverge in a tracker on a machine without Git
+resolution: Both reasons have their own wording and point to pm brief since
+expected_result: A reader knows what to do
+actual_result: A test covers a folder outside a repository and a PATH without Git
+files[2]{path,scope}:
+  index.ts,project
+  test/brief.test.ts,project
+close_reason: The error explains the need for Git
+body: ""

@@ -33,6 +33,7 @@ import {
   detectDefaultBase,
   resolveRef,
   resolveRepoRoot,
+  CommandError,
   mergeBase,
   readBlob,
   listChangedPaths,
@@ -2622,6 +2623,26 @@ describe("brief diverge / review round 2 hardening", () => {
     assert.throws(() => readBlob(missing, "aaaa", ".agents/pm/history/x.jsonl"), /git show.*(failed|could not run)/);
     assert.throws(() => mergeBase(missing, "aaaa", "bbbb"), /git merge-base.*(failed|could not run)/);
     assert.throws(() => resolveRepoRoot(missing), /Unable to determine git repo root/);
+  });
+
+  test("diverge explains why it needs Git and names the command that does not", () => {
+    const directory = mkdtempSync(join(tmpdir(), "pm-brief-no-git-"));
+    const path = process.env.PATH;
+    const advice = "The other pm brief commands work without Git. To see what others changed in a shared tracker, run pm brief since with a checkpoint, for example pm brief since 1h.";
+    const refusal = (reason: string) => (error: unknown) => {
+      assert.ok(error instanceof CommandError);
+      assert.equal(error.exitCode, 2);
+      assert.equal(error.message, `pm brief diverge compares the trackers of two Git branches, but ${reason}. ${advice}`);
+      return true;
+    };
+    try {
+      assert.throws(() => resolveRepoRoot(directory), refusal("this folder is not in a Git repository"));
+      process.env.PATH = directory;
+      assert.throws(() => resolveRepoRoot(directory), refusal("Git is not installed here"));
+    } finally {
+      process.env.PATH = path;
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   test("git readers distinguish missing content from invalid revisions and commands", () => {

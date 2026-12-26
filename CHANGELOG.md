@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- pm brief diverge says why it needs Git and what to use without it ([pm-brief-diverge-without-git](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-diverge-without-git.toon))
+
 ## 2026.12.26 - 2026-12-26
 
 ### Dependencies
