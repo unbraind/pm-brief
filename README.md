@@ -180,7 +180,9 @@ that reproduces it.
 diverge [base]` is the *pre*-merge half: it answers "which pm items did both
 branches touch, and will the field-aware merge driver resolve them cleanly?"
 before you run `git merge` — rather than after, when `pm merge reconcile` is
-repairing the damage.
+repairing the damage. It is the only `pm brief` command that needs Git. In a
+tracker without Git, several writers share one state, so there is nothing to
+compare before a merge; `pm brief since <checkpoint>` shows what the others changed.
 
 ```bash
 pm brief diverge                                  # HEAD vs origin/HEAD (else main, else master)

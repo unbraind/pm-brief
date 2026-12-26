@@ -791,7 +791,7 @@ describe("git readers fail closed when stderr is empty and honour a non-origin s
     const previousPath = process.env.PATH;
     try {
       await installSilentGit(fakeBin, 0, previousPath);
-      assert.throws(() => resolveRepoRoot(process.cwd()), /not a git repository/);
+      assert.throws(() => resolveRepoRoot(process.cwd()), /Unable to determine git repo root: git gave no answer \(exit 0\)/);
       assert.throws(() => resolveRef(process.cwd(), "HEAD"), /unknown ref/);
       assert.equal(mergeBase(process.cwd(), "a", "b"), undefined);
     } finally {
@@ -810,7 +810,7 @@ describe("git readers fail closed when stderr is empty and honour a non-origin s
     const previousPath = process.env.PATH;
     try {
       await installSilentGit(fakeBin, 2, previousPath);
-      assert.throws(() => resolveRepoRoot(process.cwd()), /not a git repository/);
+      assert.throws(() => resolveRepoRoot(process.cwd()), /Unable to determine git repo root: git gave no answer \(exit 2\)/);
       assert.throws(() => mergeBase(process.cwd(), "a", "b"), /exit 2/);
       assert.throws(() => listChangedPaths(process.cwd(), "a", "b", ".agents/pm"), /exit 2/);
       assert.throws(() => listChangedPaths(process.cwd(), undefined, "b", ".agents/pm"), /exit 2/);
@@ -832,7 +832,7 @@ describe("git readers fail closed when stderr is empty and honour a non-origin s
     const previousPath = process.env.PATH;
     try {
       process.env.PATH = fakeBin;
-      assert.throws(() => resolveRepoRoot(process.cwd()), /spawn.*ENOENT|not a git repository/i);
+      assert.throws(() => resolveRepoRoot(process.cwd()), /compares the trackers of two Git branches, but no git program could be started from the PATH/);
       assert.throws(() => resolveRef(process.cwd(), "HEAD"), /spawn.*ENOENT|unknown ref/i);
     } finally {
       if (previousPath === undefined) delete process.env.PATH;
