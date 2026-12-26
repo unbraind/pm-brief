@@ -832,7 +832,7 @@ describe("git readers fail closed when stderr is empty and honour a non-origin s
     const previousPath = process.env.PATH;
     try {
       process.env.PATH = fakeBin;
-      assert.throws(() => resolveRepoRoot(process.cwd()), /compares the trackers of two Git branches, but Git is not installed here/);
+      assert.throws(() => resolveRepoRoot(process.cwd()), /compares the trackers of two Git branches, but no git program could be started from the PATH/);
       assert.throws(() => resolveRef(process.cwd(), "HEAD"), /spawn.*ENOENT|unknown ref/i);
     } finally {
       if (previousPath === undefined) delete process.env.PATH;

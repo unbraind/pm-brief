@@ -3491,6 +3491,9 @@ export interface DivergenceSummary {
 
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
+/** Git's answer when it searched this folder and its parents. A stale `GIT_DIR` gives another one that names the path. */
+const NO_REPOSITORY_FOUND = /not a git repository \(or any /;
+
 /**
  * `git rev-parse --show-toplevel`. Only `pm brief diverge` needs a repository, so without one the error says why this
  * command cannot run and which one answers the question for a tracker that several agents share without Git.
@@ -3502,7 +3505,7 @@ export function resolveRepoRoot(cwd: string): string {
   const detail = result.stderr?.trim() || result.error?.message || `git gave no answer (exit ${result.status ?? result.signal})`;
   // A missing folder also fails with ENOENT, and then Git may well be installed.
   const missingGit = (result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" && existsSync(cwd);
-  const reason = missingGit ? "Git is not installed here" : /not a git repository/i.test(detail) ? "this folder is not in a Git repository" : undefined;
+  const reason = missingGit ? "no git program could be started from the PATH" : NO_REPOSITORY_FOUND.test(detail) ? "this folder is not in a Git repository" : undefined;
   if (reason === undefined) throw new CommandError(`Unable to determine git repo root: ${detail}`, EXIT_CODE.USAGE);
   throw new CommandError(
     `pm brief diverge compares the trackers of two Git branches, but ${reason}. The other pm brief commands work without Git. To see what others changed in a shared tracker, run pm brief since with a checkpoint, for example pm brief since 1h.`,

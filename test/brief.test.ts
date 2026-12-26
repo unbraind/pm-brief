@@ -2628,6 +2628,7 @@ describe("brief diverge / review round 2 hardening", () => {
   test("diverge explains why it needs Git and names the command that does not", () => {
     const directory = mkdtempSync(join(tmpdir(), "pm-brief-no-git-"));
     const path = process.env.PATH;
+    const gitDirectory = process.env.GIT_DIR;
     const advice = "The other pm brief commands work without Git. To see what others changed in a shared tracker, run pm brief since with a checkpoint, for example pm brief since 1h.";
     const refusal = (reason: string) => (error: unknown) => {
       assert.ok(error instanceof CommandError);
@@ -2637,10 +2638,15 @@ describe("brief diverge / review round 2 hardening", () => {
     };
     try {
       assert.throws(() => resolveRepoRoot(directory), refusal("this folder is not in a Git repository"));
+      process.env.GIT_DIR = join(directory, "missing.git");
+      assert.throws(() => resolveRepoRoot(directory), /^CommandError: Unable to determine git repo root: fatal: not a git repository: '.*missing\.git'$/);
+      delete process.env.GIT_DIR;
       process.env.PATH = directory;
-      assert.throws(() => resolveRepoRoot(directory), refusal("Git is not installed here"));
+      assert.throws(() => resolveRepoRoot(directory), refusal("no git program could be started from the PATH"));
     } finally {
       process.env.PATH = path;
+      if (gitDirectory === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = gitDirectory;
       rmSync(directory, { recursive: true, force: true });
     }
   });
