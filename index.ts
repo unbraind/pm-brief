@@ -3491,8 +3491,9 @@ export interface DivergenceSummary {
 
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
-/** Git's answer when it searched this folder and its parents. A stale `GIT_DIR` gives another one that names the path. */
-const NO_REPOSITORY_FOUND = /not a git repository \(or any /;
+/** Git's answer when it searched this folder and its parents. A stale `GIT_DIR` gives another one that names the path.
+ * Older versions write "Not" with a capital letter. */
+const NO_REPOSITORY_FOUND = /not a git repository \(or any /i;
 
 /**
  * `git rev-parse --show-toplevel`. Only `pm brief diverge` needs a repository, so without one the error says why this

@@ -2639,7 +2639,7 @@ describe("brief diverge / review round 2 hardening", () => {
     try {
       assert.throws(() => resolveRepoRoot(directory), refusal("this folder is not in a Git repository"));
       process.env.GIT_DIR = join(directory, "missing.git");
-      assert.throws(() => resolveRepoRoot(directory), /^CommandError: Unable to determine git repo root: fatal: not a git repository: '.*missing\.git'$/);
+      assert.throws(() => resolveRepoRoot(directory), /^CommandError: Unable to determine git repo root: fatal: not a git repository: '.*missing\.git'$/i);
       delete process.env.GIT_DIR;
       process.env.PATH = directory;
       assert.throws(() => resolveRepoRoot(directory), refusal("no git program could be started from the PATH"));
