@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-brief#268"
 created_at: "2026-12-08T23:58:19.799Z"
-updated_at: "2026-12-11T19:47:25.902Z"
+updated_at: "2026-12-27T10:29:13.291Z"
 closed_at: "2026-12-09T00:24:16Z"
 completed_at: "2026-12-09T00:24:16Z"
 author: codex-sol
@@ -26,7 +26,7 @@ github_closed_at: "2026-12-09T00:24:16Z"
 github_created_at: "2026-12-08T22:27:26Z"
 github_link_only: false
 github_number: 268
-github_release: v2026.12.09
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-09T00:24:16Z"

@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-brief#193","github_author:unbraind"
 created_at: "2026-10-28T22:38:02Z"
-updated_at: "2026-12-11T19:47:26.115Z"
+updated_at: "2026-12-27T10:29:12.869Z"
 closed_at: "2026-11-06T18:30:40Z"
 completed_at: "2026-11-06T18:30:40Z"
 author: pm-github
-release: v2026.11.11
+release: v2026.12.12
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-brief-yanp,related,"2026-12-11T19:47:26.102Z",pm-github,"cli:update:dep",detected
 close_reason: "Closed on GitHub as completed on 2026-11-06T18:30:40Z; closing PR https://github.com/unbraind/pm-brief/pull/208 (\"Verify the delivered empty-window fixture fix for #193\")"
@@ -19,7 +19,7 @@ github_closed_at: "2026-11-06T18:30:40Z"
 github_created_at: "2026-10-28T22:38:02Z"
 github_link_only: false
 github_number: 193
-github_release: v2026.11.11
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-06T18:30:40Z"
