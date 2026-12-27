@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "gh:unbraind/pm-brief#170","github_author:github-actions[bot]",release-failure
 created_at: "2026-10-23T09:39:52Z"
-updated_at: "2026-10-25T08:32:25.698Z"
+updated_at: "2026-12-27T10:29:12.514Z"
 closed_at: "2026-10-23T14:39:28Z"
 completed_at: "2026-10-23T14:39:28Z"
 author: pm-github
@@ -17,7 +17,7 @@ github_closed_at: "2026-10-23T14:39:28Z"
 github_created_at: "2026-10-23T09:39:52Z"
 github_link_only: false
 github_number: 170
-github_release: v2026.10.24
+github_release: ""
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-10-23T14:39:28Z"

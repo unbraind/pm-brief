@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-brief#213","github_author:unbraind"
 created_at: "2026-11-10T12:33:33Z"
-updated_at: "2026-12-11T19:47:25.369Z"
+updated_at: "2026-12-27T10:29:12.963Z"
 closed_at: "2026-11-29T15:08:53Z"
 completed_at: "2026-11-29T15:08:53Z"
 author: pm-github
-release: v2026.11.29
+release: v2026.12.12
 comments[11]{created_at,author,text}:
   "2026-11-29T13:17:39.731Z",codex-agent,"Verified PR #192 delivered both fixture changes (a4f1197), issue #193 concerns the bounded window, and both work records are now closed. Reused the native issue #213 creation and import events from sync PR #224 at 2425e8dc; the single-issue importer returned zero creates and zero updates. Comparing the reported and current workflow importers against recoverable tracker copies before deciding whether any delivery metadata needs a write."
   "2026-11-29T13:21:43.316Z",codex-agent,"Reproduced the historical refusal on the 103-record 063caeee corpus with pm-github 2026.11.4: one duplicate provenance tag, zero untagged creates, zero conflicting targets, no item or history writes. With the current workflow pin 2026.11.25 on that same corpus and independently on the 109-record base 2c4a201, two live all-state atomic gated previews with comments returned byte-identical JSON per corpus. All eight fetched issues were accounted for (five creates, three updates), zero adoptions. The published #230 classifier accepts both #192 delivery tags. No tracker correction to either delivery record is justified."
@@ -39,7 +39,7 @@ github_closed_at: "2026-11-29T15:08:53Z"
 github_created_at: "2026-11-10T12:33:33Z"
 github_link_only: false
 github_number: 213
-github_release: v2026.11.29
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-29T15:08:53Z"
