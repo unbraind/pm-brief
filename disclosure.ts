@@ -171,11 +171,13 @@ export async function buildDisclosureBrief(input: DisclosurePolicy, options: Dis
     const client = options.client ?? new PmClient({ pmRoot: options.pmRoot, noExtensions: true });
     const items = certifyCompleteListResult(await client.listAllComplete({ includeBody: true })).items;
     // Guard before compaction: a shortened credential may no longer match its detector.
+    const notes = policy.profile === "internal" && !policy.exclude?.includes("risks.*.note");
     const protectedItems = items.flatMap((item, i) => {
       if (scanMutationSecrets(item.id).length) { sourceSecrets[`/source/${i}`] = 1; return []; }
       const safe = { ...item };
-      // Only internal readers get the words of a person. Taken out here, they also take no room from other rows.
-      if (policy.profile !== "internal") delete safe.blocked_reason;
+      // Who may not read the reason gets a brief built without it, so it takes no room from other rows. The mark in its
+      // place is removed later like any other field, and so the receipt still counts it.
+      if (safe.blocked_reason && !notes) safe.blocked_reason = "…";
       for (const [j, [field, value]] of Object.entries(item).entries()) {
         if (scanMutationSecrets(value).length) { delete safe[field]; sourceSecrets[`/source/${i}/@${j}`] = 1; }
       }
