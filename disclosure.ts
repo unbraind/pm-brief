@@ -177,12 +177,12 @@ export async function buildDisclosureBrief(input: DisclosurePolicy, options: Dis
     const protectedItems = items.flatMap((item, i) => {
       if (scanMutationSecrets(item.id).length) { sourceSecrets[`/source/${i}`] = 1; return []; }
       const safe = { ...item };
+      for (const [j, [field, value]] of Object.entries(item).entries()) {
+        if (scanMutationSecrets(value).length) { delete safe[field]; sourceSecrets[`/source/${i}/@${j}`] = 1; }
+      }
       if (!notes && typeof safe.blocked_reason === "string") {
         if (safe.blocked_reason.trim()) withheld.add(item.id);
         delete safe.blocked_reason;
-      }
-      for (const [j, [field, value]] of Object.entries(item).entries()) {
-        if (scanMutationSecrets(value).length) { delete safe[field]; sourceSecrets[`/source/${i}/@${j}`] = 1; }
       }
       return [safe];
     });

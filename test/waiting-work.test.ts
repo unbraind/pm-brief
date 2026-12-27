@@ -50,6 +50,13 @@ test("the reason of blocked work stays with internal readers", async () => {
     assert.equal(JSON.stringify(brief).includes("Waits for"), profile === "internal", profile);
     assert.equal(exclusions.profile["/risks/*/note"], profile === "internal" ? undefined : 1, "the receipt counts what was left out");
   }
+  await client.create({ id: "garden-secret", type: "Task", title: "Rotate the key", priority: 3, status: "blocked", blockedReason: "x" });
+  const items = await client.listAllComplete({ includeBody: true });
+  const secret = { ...items, items: items.items.map((item) => item.id === "garden-secret" ? { ...item, blocked_reason: `ghp_${"a1B2".repeat(9)}` } : item) };
+  const reader = { listAllComplete: async () => secret } as unknown as PmClient;
+  const guarded = await buildDisclosureBrief({ profile: "external" }, { pmRoot, client: reader, generatedAt: "2026-12-27T00:00:00Z" });
+  assert.deepEqual([guarded.exclusions.profile["/risks/*/note"], Object.keys(guarded.exclusions.secret).length], [1, 1], "a secret counts once, as a secret");
+  await client.delete("garden-secret");
   const { brief, exclusions } = await buildDisclosureBrief({ profile: "internal", exclude: ["risks.*.note"] }, { pmRoot, client, generatedAt: "2026-12-27T00:00:00Z" });
   assert.doesNotMatch(JSON.stringify(brief), /Waits for|…/);
   assert.equal(exclusions.policy["/risks/*/note"], 1);
