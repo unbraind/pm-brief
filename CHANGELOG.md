@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026.12.27 - 2026-12-27
 
 ### Fixed
 
 - pm brief diverge says why it needs Git and what to use without it ([pm-brief-diverge-without-git](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-diverge-without-git.toon))
+
+### Dependencies
+
+- Bump the pm-github-workflows group with 2 updates ([#324](https://github.com/unbraind/pm-brief/pull/324))
 
 ## 2026.12.26 - 2026-12-26
 
