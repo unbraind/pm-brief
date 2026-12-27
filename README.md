@@ -759,7 +759,7 @@ pm --json brief disclose --policy disclosure.json --token-budget 8000
 | --- | --- |
 | `public` | Generation time, item count, and ranked item IDs, titles, types, statuses and priorities |
 | `external` | Public fields plus ranking explanations, tags, dependencies, blockers, risks and staleness |
-| `internal` | External fields plus workspace metadata, assignees, required context, activity, recommendations, insights and source budget metadata |
+| `internal` | External fields plus workspace metadata, assignees, required context, activity, recommendations, insights, the reasons of blocked work and source budget metadata |
 
 All profiles exclude unmodeled fields, including custom fields, momentum,
 governance and merge receipts. Recognized credential-shaped values are removed

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { PmClient } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { selectNextItems, summarizeRisks } from "../index.ts";
+import extension, { buildBrief, buildDisclosureBrief, renderBrief, selectNextItems, summarizeRisks } from "../index.ts";
 
 const workspace = await mkdtemp(join(tmpdir(), "brief-waiting-"));
 const pmRoot = join(workspace, ".agents/pm");
@@ -40,12 +40,36 @@ test("work that waits is a risk with its reason, not the next work", async () =>
   assert.match(brief, /- high: garden-sync - blocked: Waits for the API key\n/);
   assert.match(brief, /## Blockers\n\n_No blocking dependencies\._/);
   assert.match(await text("brief next"), /^garden-frost: [^\n]*\ngarden-photos: [^\n]* \| assigned to bob\n$/);
+  assert.match(await text("brief next", { explain: true }), /\n2\. garden-photos: [^\n]*\(Issue, open, assigned to bob\)/);
+  assert.match(await text("brief next", { status: "blocked" }), /^garden-sync: [^\n]*\n$/, "who asks for blocked work gets it");
+});
+
+test("the reason of blocked work stays with internal readers", async () => {
+  for (const profile of ["public", "external", "internal"] as const) {
+    const { brief } = await buildDisclosureBrief({ profile }, { pmRoot, client, generatedAt: "2026-12-27T00:00:00Z" });
+    assert.equal(JSON.stringify(brief).includes("Waits for"), profile === "internal", profile);
+  }
+});
+
+test("blocked work does not push an overdue item out of the brief", () => {
+  const waiting = Array.from({ length: 12 }, (_, index) => ({ id: `w${index}`, title: "Wait", type: "Task", status: "blocked" }));
+  const { risks } = buildBrief([...waiting, { id: "late", title: "Late", type: "Task", status: "open", deadline: "2020-01-01" }]);
+  assert.equal(risks[0].itemId, "late");
+});
+
+test("a list of blockers that the budget emptied is not called empty", () => {
+  const brief = buildBrief([]);
+  for (const format of ["markdown", "slack"] as const) {
+    assert.match(renderBrief(brief, format), /_No blocking dependencies\._/);
+    assert.match(renderBrief({ ...brief, omissions: { sections: { blockers: 2 }, shortenedFields: false, retrieve: "pm list" } }, format), /_Left out to fit the budget\._/);
+  }
 });
 
 test("blocked work is selected when its status is asked for", () => {
   const items = [{ id: "a", title: "Wait", type: "Task", status: "blocked" }, { id: "b", title: "Go", type: "Task", status: "open" }];
   assert.deepEqual(selectNextItems(items, { statuses: ["blocked"] }).map((item) => item.id), ["a"]);
-  assert.deepEqual(summarizeRisks(items).filter((risk) => risk.reason.startsWith("blocked")), [{ itemId: "a", severity: "high", reason: "blocked: no reason given" }]);
+  assert.deepEqual(selectNextItems(items, { statuses: ["TODO", "Blocked"] }).map((item) => item.id).includes("a"), true, "the spelling does not matter");
+  assert.deepEqual(summarizeRisks(items).filter((risk) => risk.reason.startsWith("blocked")), [{ itemId: "a", severity: "high", reason: "blocked" }]);
 });
 
 test("an empty answer says so", async () => {

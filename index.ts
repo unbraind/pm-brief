@@ -235,6 +235,8 @@ export interface BriefRisk {
   itemId: string;
   severity: "low" | "medium" | "high";
   reason: string;
+  /** Words of a person from the tracker, such as why the item is blocked. Only internal readers get them. */
+  note?: string;
 }
 
 export interface StaleContextFinding {
@@ -1088,10 +1090,12 @@ function activeDependentCount(item: PmItem, rels: Relationship[], activeIds: Set
 
 /** Keep active work matching the requested assignee before ranking it. Waiting work counts only when its status is asked for. */
 function filterCandidates(items: PmItem[], options: BriefOptions): PmItem[] {
+  const registry = options.statusRegistry ?? DEFAULT_STATUS_REGISTRY;
+  const wanted = options.statuses?.map((status) => normalizeLifecycleStatus(status, registry));
   return items
     .filter((item) => !isClosed(item, options.statusRegistry))
     .filter((item) => !options.assignee || text(item.assignee) === options.assignee)
-    .filter((item) => options.statuses?.length ? options.statuses.includes(statusOf(item)) : !isBlockedByStatus(item, options.statusRegistry));
+    .filter((item) => wanted?.length ? wanted.includes(normalizeLifecycleStatus(statusOf(item), registry)) : !isBlockedByStatus(item, registry));
 }
 
 /** Rank eligible work deterministically, respecting explicit dependency ordering. */
@@ -1249,13 +1253,11 @@ export function summarizeMomentum(items: PmItem[], options: BriefOptions = {}): 
 export function summarizeRisks(items: PmItem[], options: BriefOptions = {}): BriefRisk[] {
   const now = new Date(options.generatedAt ?? Date.now());
   const risks: BriefRisk[] = [];
+  const waiting: BriefRisk[] = [];
   const rels = blockerRelationships(items, options.statusRegistry);
   for (const item of items.filter((candidate) => !isClosed(candidate, options.statusRegistry))) {
     if (rels.some((rel) => rel.from === item.id && (rel.kind === "blocked_by" || rel.kind === "depends_on"))) {
       risks.push({ itemId: item.id, severity: "high", reason: "blocked by visible dependency" });
-    }
-    if (isBlockedByStatus(item, options.statusRegistry)) {
-      risks.push({ itemId: item.id, severity: "high", reason: `blocked: ${escapeLine(text(item.blocked_reason) || "no reason given")}` });
     }
     if (item.deadline && Date.parse(item.deadline) < now.getTime()) {
       risks.push({ itemId: item.id, severity: "high", reason: `deadline passed: ${item.deadline}` });
@@ -1264,8 +1266,13 @@ export function summarizeRisks(items: PmItem[], options: BriefOptions = {}): Bri
     if (days >= (options.staleDays ?? 7)) {
       risks.push({ itemId: item.id, severity: "medium", reason: `stale context: ${days} day(s) since update` });
     }
+    if (isBlockedByStatus(item, options.statusRegistry)) {
+      const note = escapeLine(text(item.blocked_reason));
+      waiting.push({ itemId: item.id, severity: "high", reason: "blocked", ...(note ? { note } : {}) });
+    }
   }
-  return risks;
+  // Last, because the brief takes only the first rows: people know what they blocked, but not what became overdue.
+  return [...risks, ...waiting];
 }
 
 /** Resolve explicit focus IDs and type selectors, disclosing absent or excluded items. */
@@ -2035,6 +2042,16 @@ function escapeLine(value: unknown): string {
   return String(value ?? "").replace(/\r?\n/g, " ").trim();
 }
 
+/** Say why something is a risk, with the words of the person who blocked it when the reader may see them. */
+function riskText(risk: BriefRisk): string {
+  return risk.note ? `${risk.reason}: ${risk.note}` : risk.reason;
+}
+
+/** An empty list of blockers is a fact, unless the budget emptied it. */
+function noBlockers(brief: AgentBrief): string {
+  return brief.omissions?.sections.blockers ? "_Left out to fit the budget._" : "_No blocking dependencies._";
+}
+
 /** Name type, status and the person who has the item, so a reader does not start work that somebody else holds. */
 function itemState(item: Pick<BriefItem, "type" | "status" | "assignee">): string {
   return [item.type, item.status, ...(item.assignee ? [`assigned to ${escapeLine(item.assignee)}`] : [])].join(", ");
@@ -2045,7 +2062,7 @@ function formatScoreValue(value: number): string {
 }
 
 function renderNextExplanationLine(entry: NextItemExplanation): string {
-  return `${entry.rank}. ${entry.item.id}: ${escapeLine(entry.item.title)} - ${entry.item.whyNow} [score ${formatScoreValue(entry.item.rankingScore)}; confidence ${entry.item.confidence}; evidence ${entry.item.rankingReasons.join(", ")}; deps ${entry.activeDependencies}, dependents ${entry.activeDependents}]`;
+  return `${entry.rank}. ${entry.item.id}: ${escapeLine(entry.item.title)} (${itemState(entry.item)}) - ${entry.item.whyNow} [score ${formatScoreValue(entry.item.rankingScore)}; confidence ${entry.item.confidence}; evidence ${entry.item.rankingReasons.join(", ")}; deps ${entry.activeDependencies}, dependents ${entry.activeDependents}]`;
 }
 
 /** Render the same momentum facts while keeping each format's empty message and bullets. */
@@ -2336,7 +2353,7 @@ function renderMarkdownBriefContent(brief: AgentBrief): string {
     if (item.requiredContext.length > 0) lines.push(`  - context: ${item.requiredContext.join(", ")}`);
   }
   lines.push("", "## Blockers", "");
-  if (brief.blockers.length === 0) lines.push("_No blocking dependencies._");
+  if (brief.blockers.length === 0) lines.push(noBlockers(brief));
   for (const blocker of brief.blockers) {
     const label = blocker.title ? `${blocker.blockedBy} ${escapeLine(blocker.title)}` : blocker.blockedBy;
     const status = blocker.status ? ` (${blocker.status})` : "";
@@ -2344,7 +2361,7 @@ function renderMarkdownBriefContent(brief: AgentBrief): string {
   }
   lines.push("", "## Risks", "");
   if (brief.risks.length === 0) lines.push("_No risks detected from visible pm metadata._");
-  for (const risk of brief.risks) lines.push(`- ${risk.severity}: ${risk.itemId} - ${risk.reason}`);
+  for (const risk of brief.risks) lines.push(`- ${risk.severity}: ${risk.itemId} - ${riskText(risk)}`);
   lines.push("", "## Stale Context", "");
   if (brief.staleContext.length === 0) lines.push("_No stale open items detected._");
   for (const stale of brief.staleContext) lines.push(`- ${stale.itemId}: ${escapeLine(stale.title)} - ${stale.daysStale} day(s) stale`);
@@ -2392,7 +2409,7 @@ function renderSlackBriefContent(brief: AgentBrief): string {
     lines.push(`• ${mergeMarker(item)}\`${item.id}\` ${escapeLine(item.title)} (${itemState(item)})${context}`);
   }
   lines.push("", "*Blockers*");
-  if (brief.blockers.length === 0) lines.push("_No blocking dependencies._");
+  if (brief.blockers.length === 0) lines.push(noBlockers(brief));
   for (const blocker of brief.blockers) {
     const label = blocker.title ? ` ${escapeLine(blocker.title)}` : "";
     const status = blocker.status ? ` (${blocker.status})` : "";
@@ -2400,7 +2417,7 @@ function renderSlackBriefContent(brief: AgentBrief): string {
   }
   lines.push("", "*Risks*");
   if (brief.risks.length === 0) lines.push("_No risks detected from visible pm metadata._");
-  for (const risk of brief.risks) lines.push(`• ${risk.severity}: \`${risk.itemId}\` — ${risk.reason}`);
+  for (const risk of brief.risks) lines.push(`• ${risk.severity}: \`${risk.itemId}\` — ${riskText(risk)}`);
   lines.push("", "*Stale Context*");
   if (brief.staleContext.length === 0) lines.push("_No stale open items detected._");
   for (const stale of brief.staleContext) {
@@ -2457,7 +2474,7 @@ function renderAgentPromptContent(brief: AgentBrief): string {
     lines.push(`- blocker: ${blocker.itemId} ${blocker.kind} ${label}`);
   }
   for (const risk of brief.risks.slice(0, 5)) {
-    lines.push(`- ${risk.severity} risk: ${risk.itemId} ${risk.reason}`);
+    lines.push(`- ${risk.severity} risk: ${risk.itemId} ${riskText(risk)}`);
   }
   const govLines = renderGovernanceAgentPrompt(brief.governance);
   if (govLines.length > 0) {
@@ -4964,6 +4981,7 @@ function registerCommands(api: ExtensionApi): void {
     flags: [
       { long: "--count", short: "-n", value_name: "n", description: "Number of next items (default: 5)", type: "string" },
       { long: "--assignee", value_name: "name", description: "Only include items assigned to this actor", type: "string" },
+      { long: "--status", value_name: "status", description: "Statuses to include, comma-separated (default: all that can start)", type: "string" },
       { long: "--dependency-order", description: "Prefer prerequisite work before dependents", type: "boolean" },
       { long: "--explain", description: "Include compact ranking evidence in text output", type: "boolean" },
       { long: "--confidence", description: "Include ranking confidence in text output", type: "boolean" },
@@ -4979,6 +4997,7 @@ function registerCommands(api: ExtensionApi): void {
         statusRegistry: await readStatusRegistry(ctx.pm_root),
         nextCount,
         assignee,
+        statuses: asArray(options.status),
         dependencyOrder,
         generatedAt: new Date().toISOString(),
         // Delegate ranking to the canonical `pm next` scorer so `brief next`

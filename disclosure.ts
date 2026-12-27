@@ -16,7 +16,7 @@ export type DisclosureField = "generatedAt" | "workspace.root" | "workspace.pmVe
   | `${ItemSection}.*.${ItemField}`
   | `${ItemSection}.*.${"tags" | "rankingReasons" | "requiredContext" | "dependencyIds" | "dependentIds"}.*`
   | `blockers.*.${"itemId" | "blockedBy" | "kind" | "title" | "status"}`
-  | `risks.*.${"itemId" | "severity" | "reason"}`
+  | `risks.*.${"itemId" | "severity" | "reason" | "note"}`
   | `staleContext.*.${"itemId" | "title" | "updatedAt" | "daysStale"}`
   | `recentActivity.*.${"timestamp" | "author" | "operation" | "itemId" | "message"}`
   | `recommendedPmUpdates.*.${"itemId" | "command" | "reason" | "safeToAutoApply"}`
@@ -73,6 +73,7 @@ for (const section of ["focus", "next", "decisionsNeeded"]) {
 }
 for (const field of ["itemId", "blockedBy", "kind", "title", "status"]) FIELDS.set(`blockers.*.${field}`, 1);
 for (const field of ["itemId", "severity", "reason"]) FIELDS.set(`risks.*.${field}`, 1);
+FIELDS.set("risks.*.note", 2);
 for (const field of ["itemId", "title", "updatedAt", "daysStale"]) FIELDS.set(`staleContext.*.${field}`, 1);
 for (const field of ["timestamp", "author", "operation", "itemId", "message"]) FIELDS.set(`recentActivity.*.${field}`, 2);
 for (const field of ["itemId", "command", "reason", "safeToAutoApply"]) FIELDS.set(`recommendedPmUpdates.*.${field}`, 2);
