@@ -42,7 +42,7 @@ pm brief since 2026-07-20T00:00:00Z --until 2026-07-22 --author alice
 
 - `pm brief` renders a markdown or JSON project brief.
 - `pm brief prompt` renders a compact copy-pasteable agent handoff prompt.
-- `pm brief next` returns the ranked next items only.
+- `pm brief next` returns the ranked next items only. Work with a blocked status is not among them; `pm brief` lists it with its reason under Risks. Work that somebody else holds comes after free work and names the person.
 - `pm brief stale` returns stale open or in-progress items.
 - `pm brief since <checkpoint>` renders a delta brief of what changed since a checkpoint.
 - `pm brief diverge [base]` previews pm item collisions between two branches **before** merging.

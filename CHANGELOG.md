@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The brief recommends work whose status is blocked ([pm-brief-blocked-status-next](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-blocked-status-next.toon))
+
 ## 2026.12.27 - 2026-12-27
 
 ### Fixed

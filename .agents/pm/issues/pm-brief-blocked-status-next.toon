@@ -1,0 +1,24 @@
+id: pm-brief-blocked-status-next
+title: The brief recommends work whose status is blocked
+description: "Next Work left out items with an open blocking dependency, but not items whose status is blocked. They even came before overdue work that somebody else holds, because pm next reports that in a list of its own (held_by_others) which the brief did not read. The reason for the block was not shown. brief next and brief stale printed an empty line when there was nothing to show."
+type: Issue
+status: closed
+priority: 1
+tags[2]: brief,ranking
+created_at: "2026-12-27T18:01:22.523Z"
+updated_at: "2026-12-27T18:01:27.073Z"
+closed_at: "2026-12-27T18:01:26.396Z"
+completed_at: "2026-12-27T18:01:26.396Z"
+author: claude-orchestrator
+acceptance_criteria: Blocked work is not in Next Work unless its status is asked for; its reason is among the risks; work that others hold follows free work and names the person; an empty answer says so
+repro_steps: "Create an item with status blocked and a reason, then run pm brief"
+resolution: Items with a blocked status are filtered with the blocked roles of the workspace and shown as a risk with their reason; held_by_others comes after ready work; the assignee is named; empty answers have a sentence
+expected_result: Next Work contains only work that can start
+actual_result: Tests with a real tracker and a run of the installed package show it
+files[2]{path,scope}:
+  index.ts,project
+  test/waiting-work.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/waiting-work.test.ts,project,claude-orchestrator,"2026-12-27T18:01:25.628Z",local_mutation,fix/blocked-status-next
+close_reason: The brief follows the lists of pm next
+body: ""

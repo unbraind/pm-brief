@@ -790,6 +790,11 @@ function isClosed(item: PmItem, registry = DEFAULT_STATUS_REGISTRY): boolean {
   return isClosedStatus(statusOf(item), registry);
 }
 
+/** Tell whether the status itself says that work waits, as `pm next` does; dependencies are a separate matter. */
+function isBlockedByStatus(item: PmItem, registry = DEFAULT_STATUS_REGISTRY): boolean {
+  return registry.blocked_statuses.has(normalizeLifecycleStatus(statusOf(item), registry));
+}
+
 /** Apply SDK terminal roles to a status, including configured aliases. */
 function isClosedStatus(status: string, registry = DEFAULT_STATUS_REGISTRY): boolean {
   return statusIsTerminal(normalizeLifecycleStatus(status, registry), registry);
@@ -1081,12 +1086,12 @@ function activeDependentCount(item: PmItem, rels: Relationship[], activeIds: Set
   return uniqueStrings(rels.filter((rel) => rel.to === item.id && !isExternalRelationship(rel) && isBlockingRelationship(rel) && activeIds.has(rel.from)).map((rel) => rel.from)).length;
 }
 
-/** Keep active work matching the requested assignee before ranking it. */
+/** Keep active work matching the requested assignee before ranking it. Waiting work counts only when its status is asked for. */
 function filterCandidates(items: PmItem[], options: BriefOptions): PmItem[] {
   return items
     .filter((item) => !isClosed(item, options.statusRegistry))
     .filter((item) => !options.assignee || text(item.assignee) === options.assignee)
-    .filter((item) => !options.statuses?.length || options.statuses.includes(statusOf(item)));
+    .filter((item) => options.statuses?.length ? options.statuses.includes(statusOf(item)) : !isBlockedByStatus(item, options.statusRegistry));
 }
 
 /** Rank eligible work deterministically, respecting explicit dependency ordering. */
@@ -1248,6 +1253,9 @@ export function summarizeRisks(items: PmItem[], options: BriefOptions = {}): Bri
   for (const item of items.filter((candidate) => !isClosed(candidate, options.statusRegistry))) {
     if (rels.some((rel) => rel.from === item.id && (rel.kind === "blocked_by" || rel.kind === "depends_on"))) {
       risks.push({ itemId: item.id, severity: "high", reason: "blocked by visible dependency" });
+    }
+    if (isBlockedByStatus(item, options.statusRegistry)) {
+      risks.push({ itemId: item.id, severity: "high", reason: `blocked: ${escapeLine(text(item.blocked_reason) || "no reason given")}` });
     }
     if (item.deadline && Date.parse(item.deadline) < now.getTime()) {
       risks.push({ itemId: item.id, severity: "high", reason: `deadline passed: ${item.deadline}` });
@@ -2027,6 +2035,11 @@ function escapeLine(value: unknown): string {
   return String(value ?? "").replace(/\r?\n/g, " ").trim();
 }
 
+/** Name type, status and the person who has the item, so a reader does not start work that somebody else holds. */
+function itemState(item: Pick<BriefItem, "type" | "status" | "assignee">): string {
+  return [item.type, item.status, ...(item.assignee ? [`assigned to ${escapeLine(item.assignee)}`] : [])].join(", ");
+}
+
 function formatScoreValue(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, "");
 }
@@ -2082,7 +2095,7 @@ function renderGovernanceSections(g: GovernanceSummary | undefined, slack: boole
     heading(`Duplicate clusters (threshold ${g.threshold})${more}`);
     for (const cluster of g.duplicateClusters) {
       lines.push(`${bullet} ${slack ? "*" : "**"}${cluster.clusterId}${slack ? "*" : "**"} — score ${cluster.maxScore} (${cluster.reason})`);
-      for (const item of cluster.items) lines.push(`  ${bullet} \`${item.id}\` ${escapeLine(item.title)} (${item.type}, ${item.status})`);
+      for (const item of cluster.items) lines.push(`  ${bullet} \`${item.id}\` ${escapeLine(item.title)} (${itemState(item)})`);
       remediation(cluster.remediation);
     }
     lines.push("");
@@ -2315,15 +2328,15 @@ function renderMarkdownBriefContent(brief: AgentBrief): string {
   }
   lines.push("## Next Work", "");
   if (brief.next.length === 0) lines.push("_No open work matched the filters._");
-  for (const item of brief.next) lines.push(`- ${mergeMarker(item)}${item.id}: ${escapeLine(item.title)} (${item.type}, ${item.status}) - ${item.whyNow}; score ${item.rankingScore}; confidence ${item.confidence}`);
+  for (const item of brief.next) lines.push(`- ${mergeMarker(item)}${item.id}: ${escapeLine(item.title)} (${itemState(item)}) - ${item.whyNow}; score ${item.rankingScore}; confidence ${item.confidence}`);
   lines.push("", "## Focus", "");
   if (brief.focus.length === 0) lines.push("_No focus items._");
   for (const item of brief.focus) {
-    lines.push(`- ${mergeMarker(item)}${item.id}: ${escapeLine(item.title)} (${item.type}, ${item.status})`);
+    lines.push(`- ${mergeMarker(item)}${item.id}: ${escapeLine(item.title)} (${itemState(item)})`);
     if (item.requiredContext.length > 0) lines.push(`  - context: ${item.requiredContext.join(", ")}`);
   }
   lines.push("", "## Blockers", "");
-  if (brief.blockers.length === 0) lines.push("_No visible blockers._");
+  if (brief.blockers.length === 0) lines.push("_No blocking dependencies._");
   for (const blocker of brief.blockers) {
     const label = blocker.title ? `${blocker.blockedBy} ${escapeLine(blocker.title)}` : blocker.blockedBy;
     const status = blocker.status ? ` (${blocker.status})` : "";
@@ -2371,15 +2384,15 @@ function renderSlackBriefContent(brief: AgentBrief): string {
   }
   lines.push("*Next Work*");
   if (brief.next.length === 0) lines.push("_No open work matched the filters._");
-  for (const item of brief.next) lines.push(`• ${mergeMarker(item)}\`${item.id}\` ${escapeLine(item.title)} (${item.type}, ${item.status}) — ${item.whyNow}; score ${item.rankingScore}; confidence ${item.confidence}`);
+  for (const item of brief.next) lines.push(`• ${mergeMarker(item)}\`${item.id}\` ${escapeLine(item.title)} (${itemState(item)}) — ${item.whyNow}; score ${item.rankingScore}; confidence ${item.confidence}`);
   lines.push("", "*Focus*");
   if (brief.focus.length === 0) lines.push("_No focus items._");
   for (const item of brief.focus) {
     const context = item.requiredContext.length > 0 ? ` — context: ${item.requiredContext.join(", ")}` : "";
-    lines.push(`• ${mergeMarker(item)}\`${item.id}\` ${escapeLine(item.title)} (${item.type}, ${item.status})${context}`);
+    lines.push(`• ${mergeMarker(item)}\`${item.id}\` ${escapeLine(item.title)} (${itemState(item)})${context}`);
   }
   lines.push("", "*Blockers*");
-  if (brief.blockers.length === 0) lines.push("_No visible blockers._");
+  if (brief.blockers.length === 0) lines.push("_No blocking dependencies._");
   for (const blocker of brief.blockers) {
     const label = blocker.title ? ` ${escapeLine(blocker.title)}` : "";
     const status = blocker.status ? ` (${blocker.status})` : "";
@@ -2429,7 +2442,7 @@ function renderAgentPromptContent(brief: AgentBrief): string {
   ];
   if (brief.next.length === 0) lines.push("- No open work matched the filters.");
   for (const item of brief.next) {
-    lines.push(`- ${mergeMarker(item)}${item.id}: ${escapeLine(item.title)} (${item.type}, ${item.status}) because ${item.whyNow}; score=${item.rankingScore}; confidence=${item.confidence}`);
+    lines.push(`- ${mergeMarker(item)}${item.id}: ${escapeLine(item.title)} (${itemState(item)}) because ${item.whyNow}; score=${item.rankingScore}; confidence=${item.confidence}`);
   }
   lines.push("", "Focus context:");
   if (brief.focus.length === 0) lines.push("- No explicit focus item.");
@@ -2676,8 +2689,8 @@ function spawnPm(args: string[]): SpawnSyncReturns<string> {
 /**
  * Ask the CLI's canonical `pm next` scorer for its ranked order so `brief`/`brief
  * next` agree with `pm next` on the top-ranked item (companion gyi1). Returns the
- * recommended item first, then ready work, then blocked work, deduplicated. On any
- * failure it returns an empty list so callers transparently fall back to the local
+ * recommended item first, then ready work, work that others hold, and blocked work,
+ * deduplicated. On any failure it returns an empty list so callers transparently fall back to the local
  * evidence scorer rather than hard-failing.
  */
 export function readNextOrderedIds(pmRoot: string, options: { limit?: number; assignee?: string } = {}): string[] {
@@ -2698,7 +2711,7 @@ export function parseNextOrderedIdsOutput(output: string): string[] {
     return [];
   }
   if (!parsed || typeof parsed !== "object") return [];
-  const record = parsed as { recommended?: { id?: unknown } | null; ready?: unknown; blocked?: unknown };
+  const record = parsed as { recommended?: { id?: unknown } | null; ready?: unknown; held_by_others?: unknown; blocked?: unknown };
   const idOf = (entry: unknown): string | undefined => {
     if (!entry || typeof entry !== "object") return undefined;
     const id = (entry as { id?: unknown }).id;
@@ -2707,7 +2720,7 @@ export function parseNextOrderedIdsOutput(output: string): string[] {
   const ordered: string[] = [];
   const recommendedId = idOf(record.recommended);
   if (recommendedId) ordered.push(recommendedId);
-  for (const bucket of [record.ready, record.blocked]) {
+  for (const bucket of [record.ready, record.held_by_others, record.blocked]) {
     if (!Array.isArray(bucket)) continue;
     for (const entry of bucket) {
       const id = idOf(entry);
@@ -4680,7 +4693,7 @@ export function renderTextDuplicates(summary: DuplicateSweepSummary): string {
   for (const pair of summary.pairs) {
     lines.push(`${pair.id}  score ${pair.score}  ${pair.reason}`);
     for (const item of pair.items) {
-      lines.push(`  ${item.id}: ${escapeLine(item.title)} (${item.type}, ${item.status})`);
+      lines.push(`  ${item.id}: ${escapeLine(item.title)} (${itemState(item)})`);
     }
     lines.push(`  → ${pair.remediation}`);
   }
@@ -4699,7 +4712,7 @@ export function renderMarkdownDuplicates(summary: DuplicateSweepSummary): string
   for (const pair of summary.pairs) {
     lines.push(`## ${pair.id} — score ${pair.score} (${pair.reason})`);
     for (const item of pair.items) {
-      lines.push(`- \`${item.id}\` ${escapeLine(item.title)} (${item.type}, ${item.status})`);
+      lines.push(`- \`${item.id}\` ${escapeLine(item.title)} (${itemState(item)})`);
     }
     lines.push("");
     lines.push(`**Suggested:** \`${pair.remediation}\``);
@@ -4719,7 +4732,7 @@ export function renderTextGovernance(g: GovernanceSummary): string {
     lines.push(`Duplicate clusters (threshold ${g.threshold})${more}:`);
     for (const cluster of g.duplicateClusters) {
       lines.push(`  ${cluster.clusterId}  score ${cluster.maxScore}  ${cluster.reason}`);
-      for (const item of cluster.items) lines.push(`    ${item.id}: ${escapeLine(item.title)} (${item.type}, ${item.status})`);
+      for (const item of cluster.items) lines.push(`    ${item.id}: ${escapeLine(item.title)} (${itemState(item)})`);
       if (cluster.remediation) lines.push(`    \u2192 ${cluster.remediation}`);
     }
     lines.push("");
@@ -4990,9 +5003,10 @@ function registerCommands(api: ExtensionApi): void {
         : next.map((item) => {
           const parts = [`${item.id}: ${escapeLine(item.title)} - ${item.whyNow}`, `score ${item.rankingScore}`];
           if (confidence) parts.push(`confidence ${item.confidence}`);
+          if (item.assignee) parts.push(`assigned to ${escapeLine(item.assignee)}`);
           return parts.join(" | ");
         }).join("\n");
-      return readOutputAwareResult(ctx, { next }, { ...renderedCommandResult(`${textOutput}\n`), next });
+      return readOutputAwareResult(ctx, { next }, { ...renderedCommandResult(`${textOutput || "No open work matched the filters."}\n`), next });
     },
   });
   api.registerCommand({
@@ -5007,15 +5021,18 @@ function registerCommands(api: ExtensionApi): void {
     async run(ctx: CommandHandlerContext) {
       const options = readCommandOptions(ctx);
       const format = readCompactFormat(ctx, options);
+      const staleDays = readNonNegativeInt(options, ["days"], 7);
       const stale = detectStaleContext(readPmItems(ctx.pm_root), {
         statusRegistry: await readStatusRegistry(ctx.pm_root),
-        staleDays: readNonNegativeInt(options, ["days"], 7),
+        staleDays,
         generatedAt: new Date().toISOString(),
       });
       if (format === "json") {
         return readOutputAwareResult(ctx, { stale }, { ...renderedCommandResult(jsonDocument({ stale })), stale });
       }
-      return readOutputAwareResult(ctx, { stale }, { ...renderedCommandResult(`${stale.map((item) => `${item.itemId}: ${escapeLine(item.title)} - ${item.daysStale} day(s) stale`).join("\n")}\n`), stale });
+      const lines = stale.map((item) => `${item.itemId}: ${escapeLine(item.title)} - ${item.daysStale} day(s) stale`);
+      if (lines.length === 0) lines.push(`No open item is older than ${staleDays} day(s) without an update.`);
+      return readOutputAwareResult(ctx, { stale }, { ...renderedCommandResult(`${lines.join("\n")}\n`), stale });
     },
   });
   api.registerCommand({
