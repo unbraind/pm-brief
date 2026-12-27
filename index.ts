@@ -1252,27 +1252,29 @@ export function summarizeMomentum(items: PmItem[], options: BriefOptions = {}): 
 /** Identify blocked and poorly documented work that can undermine an agent handoff. */
 export function summarizeRisks(items: PmItem[], options: BriefOptions = {}): BriefRisk[] {
   const now = new Date(options.generatedAt ?? Date.now());
-  const risks: BriefRisk[] = [];
+  const urgent: BriefRisk[] = [];
   const waiting: BriefRisk[] = [];
+  const stale: BriefRisk[] = [];
   const rels = blockerRelationships(items, options.statusRegistry);
   for (const item of items.filter((candidate) => !isClosed(candidate, options.statusRegistry))) {
     if (rels.some((rel) => rel.from === item.id && (rel.kind === "blocked_by" || rel.kind === "depends_on"))) {
-      risks.push({ itemId: item.id, severity: "high", reason: "blocked by visible dependency" });
+      urgent.push({ itemId: item.id, severity: "high", reason: "blocked by visible dependency" });
     }
     if (item.deadline && Date.parse(item.deadline) < now.getTime()) {
-      risks.push({ itemId: item.id, severity: "high", reason: `deadline passed: ${item.deadline}` });
+      urgent.push({ itemId: item.id, severity: "high", reason: `deadline passed: ${item.deadline}` });
     }
     const days = ageDays(item, now);
     if (days >= (options.staleDays ?? 7)) {
-      risks.push({ itemId: item.id, severity: "medium", reason: `stale context: ${days} day(s) since update` });
+      stale.push({ itemId: item.id, severity: "medium", reason: `stale context: ${days} day(s) since update` });
     }
     if (isBlockedByStatus(item, options.statusRegistry)) {
       const note = escapeLine(text(item.blocked_reason));
       waiting.push({ itemId: item.id, severity: "high", reason: "blocked", ...(note ? { note } : {}) });
     }
   }
-  // Last, because the brief takes only the first rows: people know what they blocked, but not what became overdue.
-  return [...risks, ...waiting];
+  // The brief takes only the first rows, so the order is by weight: what nobody may have noticed, what somebody blocked
+  // on purpose, and last what is only old.
+  return [...urgent, ...waiting, ...stale];
 }
 
 /** Resolve explicit focus IDs and type selectors, disclosing absent or excluded items. */
@@ -1847,7 +1849,7 @@ function measureRenderedBrief(brief: AgentBrief, format: BriefFormat): AgentBrie
   return measured;
 }
 
-const BRIEF_DISPLAY_FIELDS = new Set(["title", "whyNow", "reason", "message", "discarded", "detail", "root", "pmVersion", "assignee", "type", "status", "tags", "rankingReasons", "requiredContext"]);
+const BRIEF_DISPLAY_FIELDS = new Set(["title", "whyNow", "reason", "note", "message", "discarded", "detail", "root", "pmVersion", "assignee", "type", "status", "tags", "rankingReasons", "requiredContext"]);
 
 /**
  * Shorten display fields recursively, retaining identifiers, relationship IDs,

@@ -174,6 +174,8 @@ export async function buildDisclosureBrief(input: DisclosurePolicy, options: Dis
     const protectedItems = items.flatMap((item, i) => {
       if (scanMutationSecrets(item.id).length) { sourceSecrets[`/source/${i}`] = 1; return []; }
       const safe = { ...item };
+      // Only internal readers get the words of a person. Taken out here, they also take no room from other rows.
+      if (policy.profile !== "internal") delete safe.blocked_reason;
       for (const [j, [field, value]] of Object.entries(item).entries()) {
         if (scanMutationSecrets(value).length) { delete safe[field]; sourceSecrets[`/source/${i}/@${j}`] = 1; }
       }

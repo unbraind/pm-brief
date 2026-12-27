@@ -51,10 +51,16 @@ test("the reason of blocked work stays with internal readers", async () => {
   }
 });
 
-test("blocked work does not push an overdue item out of the brief", () => {
-  const waiting = Array.from({ length: 12 }, (_, index) => ({ id: `w${index}`, title: "Wait", type: "Task", status: "blocked" }));
-  const { risks } = buildBrief([...waiting, { id: "late", title: "Late", type: "Task", status: "open", deadline: "2020-01-01" }]);
-  assert.equal(risks[0].itemId, "late");
+test("overdue work comes before blocked work, and both before what is only old", () => {
+  /** Twelve items, as many as the brief shows. */
+  const twelve = (id: string, fields: object) => Array.from({ length: 12 }, (_, index) => ({ id: `${id}${index}`, title: "T", type: "Task", status: "open", ...fields }));
+  const waiting = { id: "wait", title: "Wait", type: "Task", status: "blocked", blocked_reason: "x".repeat(4000) };
+  const late = { id: "late", title: "Late", type: "Task", status: "open", deadline: "2020-01-01" };
+  const old = twelve("old", { updated_at: "2020-01-01T00:00:00Z" });
+  assert.equal(buildBrief([...twelve("w", { status: "blocked" }), late]).risks[0].itemId, "late");
+  assert.deepEqual(buildBrief([...old, waiting, late]).risks.slice(0, 3).map((risk) => risk.itemId), ["late", "wait", "old0"]);
+  const small = buildBrief([waiting], { tokenBudget: 400 });
+  assert.match(small.risks[0]?.note ?? "", /^x+…$/, "a long reason is shortened before its row is dropped");
 });
 
 test("a list of blockers that the budget emptied is not called empty", () => {
