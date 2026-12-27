@@ -50,8 +50,9 @@ test("the reason of blocked work stays with internal readers", async () => {
     assert.equal(JSON.stringify(brief).includes("Waits for"), profile === "internal", profile);
     assert.equal(exclusions.profile["/risks/*/note"], profile === "internal" ? undefined : 1, "the receipt counts what was left out");
   }
-  const { brief } = await buildDisclosureBrief({ profile: "internal", exclude: ["risks.*.note"] }, { pmRoot, client, generatedAt: "2026-12-27T00:00:00Z" });
+  const { brief, exclusions } = await buildDisclosureBrief({ profile: "internal", exclude: ["risks.*.note"] }, { pmRoot, client, generatedAt: "2026-12-27T00:00:00Z" });
   assert.doesNotMatch(JSON.stringify(brief), /Waits for|…/);
+  assert.equal(exclusions.policy["/risks/*/note"], 1);
 });
 
 test("overdue work comes before blocked work, and both before what is only old", () => {

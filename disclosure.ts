@@ -171,13 +171,16 @@ export async function buildDisclosureBrief(input: DisclosurePolicy, options: Dis
     const client = options.client ?? new PmClient({ pmRoot: options.pmRoot, noExtensions: true });
     const items = certifyCompleteListResult(await client.listAllComplete({ includeBody: true })).items;
     // Guard before compaction: a shortened credential may no longer match its detector.
+    // Who may not read the reasons of blocked work gets a brief built without them, so they take no room from other rows.
     const notes = policy.profile === "internal" && !policy.exclude?.includes("risks.*.note");
+    const withheld = new Set<string>();
     const protectedItems = items.flatMap((item, i) => {
       if (scanMutationSecrets(item.id).length) { sourceSecrets[`/source/${i}`] = 1; return []; }
       const safe = { ...item };
-      // Who may not read the reason gets a brief built without it, so it takes no room from other rows. The mark in its
-      // place is removed later like any other field, and so the receipt still counts it.
-      if (safe.blocked_reason && !notes) safe.blocked_reason = "…";
+      if (!notes && typeof safe.blocked_reason === "string") {
+        if (safe.blocked_reason.trim()) withheld.add(item.id);
+        delete safe.blocked_reason;
+      }
       for (const [j, [field, value]] of Object.entries(item).entries()) {
         if (scanMutationSecrets(value).length) { delete safe[field]; sourceSecrets[`/source/${i}/@${j}`] = 1; }
       }
@@ -185,6 +188,8 @@ export async function buildDisclosureBrief(input: DisclosurePolicy, options: Dis
     });
     const statusRegistry = resolveRuntimeStatusRegistry((await readSettings(options.pmRoot)).schema);
     brief = buildBrief(protectedItems, { pmRoot: ".agents/pm", generatedAt: options.generatedAt, statusRegistry });
+    // A mark where a reason was. Rendering removes it like any field above the profile, so the receipt counts it.
+    brief.risks = brief.risks.map((risk) => risk.reason === "blocked" && withheld.has(risk.itemId) ? { ...risk, note: "…" } : risk);
   } catch {
     throw new DisclosureError("tracker", "Cannot build a certified disclosure brief", "Run pm health and resolve unreadable or incomplete records before retrying");
   }
