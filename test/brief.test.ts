@@ -1002,9 +1002,7 @@ test("next-work defaults and filters preserve only matching open work", () => {
     { id: "pm-closed", title: "Closed work", type: "Task", status: "closed", assignee: "agent-a" },
   ];
 
-  const defaults = selectNextItems(candidates);
-  assert.equal(defaults.length, 3);
-  assert.ok(defaults.every((item) => item.id !== "pm-closed"));
+  assert.deepEqual(selectNextItems(candidates).map((item) => item.id).sort(), ["pm-current", "pm-other"], "closed and blocked work is not next");
 
   const filtered = selectNextItems(candidates, {
     generatedAt: "2026-06-06T00:00:00Z",
@@ -1142,7 +1140,7 @@ test("brief renderers explain an empty workspace without inventing context", () 
   const markdown = renderMarkdownBrief(brief);
   assert.match(markdown, /_No open work matched the filters\._/);
   assert.match(markdown, /_No focus items\._/);
-  assert.match(markdown, /_No visible blockers\._/);
+  assert.match(markdown, /_No blocking dependencies\._/);
   assert.match(markdown, /_No risks detected from visible pm metadata\._/);
   assert.match(markdown, /_No stale open items detected\._/);
   assert.match(markdown, /_No update suggestions\._/);
@@ -1150,7 +1148,7 @@ test("brief renderers explain an empty workspace without inventing context", () 
   const slack = renderSlackBrief(brief);
   assert.match(slack, /\*Next Work\*\n_No open work matched the filters\._/);
   assert.match(slack, /\*Focus\*\n_No focus items\._/);
-  assert.match(slack, /\*Blockers\*\n_No visible blockers\._/);
+  assert.match(slack, /\*Blockers\*\n_No blocking dependencies\._/);
 
   const prompt = renderAgentPrompt(brief);
   assert.match(prompt, /Next work:\n- No open work matched the filters\./);

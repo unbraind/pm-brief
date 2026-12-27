@@ -16,7 +16,7 @@ export type DisclosureField = "generatedAt" | "workspace.root" | "workspace.pmVe
   | `${ItemSection}.*.${ItemField}`
   | `${ItemSection}.*.${"tags" | "rankingReasons" | "requiredContext" | "dependencyIds" | "dependentIds"}.*`
   | `blockers.*.${"itemId" | "blockedBy" | "kind" | "title" | "status"}`
-  | `risks.*.${"itemId" | "severity" | "reason"}`
+  | `risks.*.${"itemId" | "severity" | "reason" | "note"}`
   | `staleContext.*.${"itemId" | "title" | "updatedAt" | "daysStale"}`
   | `recentActivity.*.${"timestamp" | "author" | "operation" | "itemId" | "message"}`
   | `recommendedPmUpdates.*.${"itemId" | "command" | "reason" | "safeToAutoApply"}`
@@ -73,6 +73,7 @@ for (const section of ["focus", "next", "decisionsNeeded"]) {
 }
 for (const field of ["itemId", "blockedBy", "kind", "title", "status"]) FIELDS.set(`blockers.*.${field}`, 1);
 for (const field of ["itemId", "severity", "reason"]) FIELDS.set(`risks.*.${field}`, 1);
+FIELDS.set("risks.*.note", 2);
 for (const field of ["itemId", "title", "updatedAt", "daysStale"]) FIELDS.set(`staleContext.*.${field}`, 1);
 for (const field of ["timestamp", "author", "operation", "itemId", "message"]) FIELDS.set(`recentActivity.*.${field}`, 2);
 for (const field of ["itemId", "command", "reason", "safeToAutoApply"]) FIELDS.set(`recommendedPmUpdates.*.${field}`, 2);
@@ -170,16 +171,25 @@ export async function buildDisclosureBrief(input: DisclosurePolicy, options: Dis
     const client = options.client ?? new PmClient({ pmRoot: options.pmRoot, noExtensions: true });
     const items = certifyCompleteListResult(await client.listAllComplete({ includeBody: true })).items;
     // Guard before compaction: a shortened credential may no longer match its detector.
+    // Who may not read the reasons of blocked work gets a brief built without them, so they take no room from other rows.
+    const notes = policy.profile === "internal" && !policy.exclude?.includes("risks.*.note");
+    const withheld = new Set<string>();
     const protectedItems = items.flatMap((item, i) => {
       if (scanMutationSecrets(item.id).length) { sourceSecrets[`/source/${i}`] = 1; return []; }
       const safe = { ...item };
       for (const [j, [field, value]] of Object.entries(item).entries()) {
         if (scanMutationSecrets(value).length) { delete safe[field]; sourceSecrets[`/source/${i}/@${j}`] = 1; }
       }
+      if (!notes && typeof safe.blocked_reason === "string") {
+        if (safe.blocked_reason.trim()) withheld.add(item.id);
+        delete safe.blocked_reason;
+      }
       return [safe];
     });
     const statusRegistry = resolveRuntimeStatusRegistry((await readSettings(options.pmRoot)).schema);
     brief = buildBrief(protectedItems, { pmRoot: ".agents/pm", generatedAt: options.generatedAt, statusRegistry });
+    // A mark where a reason was. Rendering removes it like any field above the profile, so the receipt counts it.
+    brief.risks = brief.risks.map((risk) => risk.reason === "blocked" && withheld.has(risk.itemId) ? { ...risk, note: "…" } : risk);
   } catch {
     throw new DisclosureError("tracker", "Cannot build a certified disclosure brief", "Run pm health and resolve unreadable or incomplete records before retrying");
   }
