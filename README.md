@@ -235,12 +235,24 @@ concurrently and fail independently, so an advisory scanner cannot suppress the
 core brief. Use `--no-governance` for latency-sensitive calls that do not need
 these signals.
 
-Measured on a real 481-item tracker with pm CLI 2026.7.26, loading item bodies
-and collecting the complete governance summary took **1.48 seconds** with
-**137 MB peak RSS**. The report remains bounded to 3/5/5/5 findings before the
-normal token-budget compaction tightens it further. Runtime depends on tracker
-size and history volume; use the governance-free flag when sub-second context is
-more important than the audit signals.
+The commands read the items in the running pm process instead of starting a second
+one. Measured with pm CLI 2026.12.28 and 22 installed packages, compared with
+`pm list` in the same project:
+
+| Items | `pm brief` | `pm brief --no-governance` |
+|---:|---:|---:|
+| 300 | about 1.5 times as long | about 1.2 times |
+| 2,400 | 3 to 4 times | about 1.2 times |
+
+The report names at most three duplicate clusters and five findings of each other
+kind, before the token budget tightens it further. A cluster names its five
+oldest members and the number of the others.
+
+**What did not run is named too.** pm refuses a duplicate search with more than a
+million pairs to compare, which can happen from about 1,400 items on.
+The brief then compares the unfinished items and says
+`Not checked: duplicates among finished items`. In JSON it is
+`governance.notChecked`. Without that line, all checks ran.
 
 ### Post-merge duplicate sweep (`pm brief duplicates`)
 
@@ -252,10 +264,9 @@ the other item does not exist in that branch's tracker yet. `main` now holds two
 items for one problem and nothing ever flags it.
 
 `pm brief duplicates` is the post-merge sweep that closes that loop. It enumerates
-the merged tracker, asks the shared SDK `findSimilarItems` primitive (the same
-one `pm create` advisory mode uses, so the two agree exactly) for near-duplicate
-matches per candidate, and collapses bidirectional matches into unordered pairs
-ranked by score.
+the merged tracker, compares all items with the shared SDK similarity search (it
+scores a pair like the advisory of `pm create`, so the two agree exactly), and
+ranks the pairs by score.
 
 ```bash
 pm brief duplicates                                  # default threshold 0.6, all statuses
@@ -296,36 +307,25 @@ Practical guidance:
 For comparison, create-time advisory mode uses `governance.duplicate_detection_threshold`,
 which defaults to `0.8` — this sweep is already the more sensitive of the two.
 
-**Cost, and why `--since` is the mode you usually want.** Scoring runs through the
-shared SDK primitive per candidate, so an unscoped sweep is inherently
-`candidates x tracker-scan`. Measured on a real 1,934-item tracker (pm-cli's own):
+**Cost.** One pass compares all items with each other. With 300 items the command
+takes 2 seconds instead of 10. A filter such as `--since` does not make it faster,
+but keeps the report to pairs with a new item.
+
+pm refuses the pass above a million pairs, which can happen from about 1,400 items
+on. The command then searches once per candidate, at most 20 matches each, and
+`--since` saves most of the time. Measured on a real 1,934-item tracker (pm-cli's
+own) in this mode:
 
 | invocation | candidates | elapsed | peak RSS |
 | --- | --- | --- | --- |
 | `pm brief duplicates` (full sweep) | 1,934 | 36.3s | 268 MB |
 | `pm brief duplicates --since <merge-date>` | 42 | 2.7s | 271 MB |
 
-Scans run with bounded concurrency (8 in flight). That was measured rather than
-assumed, and the honest result is a **modest** wall-clock gain — 39.1s to 36.3s,
-about 7% — because `findSimilarItems` is CPU-bound, and concurrency cannot
-parallelize CPU work on a single-threaded event loop. What it does buy is peak
-memory: **526 MB down to 268 MB**, because results are collapsed as they arrive
-instead of N full result sets accumulating.
+Eight searches run at a time, which halves the memory (526 MB to 268 MB) but
+hardly saves time, because the scoring needs the processor.
 
-The full sweep is a whole-tracker audit — fine to run occasionally, but it is not
-what this command is for. **`--since <merge-timestamp>` is the post-merge mode**
-and the one that keeps the cost proportional to what the merge actually
-introduced. Trackers of a few hundred items complete quickly either way.
-
-The cost is not avoidable from outside the SDK today: `findSimilarItems` is a
-per-candidate query with no batch entry point, and the exported
-`scoreItemSimilarity` re-tokenizes both titles on every call, so precomputing
-tokens and pre-filtering on `jaccardSimilarity` would silently drop `issue_code`
-matches (two titles sharing an issue code score ~0.99 while their token overlap
-can sit well below any useful threshold). Reimplementing that signal locally would
-break the exact agreement with create-time advisory that this command depends on,
-so it is deliberately not done. Filed upstream as
-[pm-cli#709](https://github.com/unbraind/pm-cli/issues/709).
+**`--since <merge-timestamp>` is the mode after a merge.** The full search is a
+check of the whole tracker that you run now and then.
 
 Example output on a tracker where two agents each filed the same flaky test from
 different branches:

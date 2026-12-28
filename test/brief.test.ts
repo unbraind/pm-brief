@@ -3743,8 +3743,7 @@ describe("brief governance end-to-end", () => {
       await assert.rejects(
         runGov({ format: "json", threshold: 0.5, "stale-hours": 1 }),
         (error: unknown) => error instanceof Error
-          && error.name === "CommandError"
-          && /"code": "list_source_incomplete"/.test(error.message),
+          && (error as { code?: unknown }).code === "list_source_incomplete",
         "a partially unreadable workspace must fail at the strict canonical read boundary",
       );
     } finally {

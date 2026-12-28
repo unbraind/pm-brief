@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { PmClient, createExtensionCommandSdk } from "@unbrained/pm-cli/sdk";
+import { runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
+import {
+  buildBrief, collectGovernanceSignals, governanceIsEmpty, renderAgentPrompt, renderMarkdownBrief, renderMarkdownGovernance,
+  renderSlackBrief, renderTextGovernance, readNextOrderedIds, type DuplicateSweepSummary, type PmItem,
+} from "../index.ts";
+import { activateBrief } from "./support/brief-activation.ts";
+import { installBriefFixture, nativeWorkspace, noGitCli, prepareNoGitCli } from "./support/native-workspace.ts";
+
+/** Write many items as copies of one real item file; creating them through pm would take minutes. */
+async function fillWorkspace(t: TestContext, count: number, title: (index: number) => string, isClosed: (index: number) => boolean) {
+  const fixture = await nativeWorkspace(t, "brief-large-", "large");
+  const { item } = await fixture.client.create({ title: "Original title", type: "Task", description: "A task", priority: "2" });
+  const folder = join(fixture.pmRoot, "tasks");
+  const original = await readFile(join(folder, `${item.id}.toon`), "utf8");
+  assert.match(original, /^status: open$/m);
+  await Promise.all(Array.from({ length: count }, (_, index) => {
+    const id = `${item.id}${String(index).padStart(4, "0")}`;
+    const copy = original.replaceAll(item.id, id).replaceAll("Original title", title(index));
+    return writeFile(join(folder, `${id}.toon`), isClosed(index) ? copy.replace(/^status: open$/m, "status: closed") : copy);
+  }));
+  assert.equal((await readdir(folder)).length, count + 1);
+  return fixture;
+}
+
+/** Run a registered command without the client of a host, as in a pm that passes none. */
+async function runBrief(pmRoot: string, command: string, options: Record<string, unknown>): Promise<string> {
+  const { commands } = await activateBrief();
+  const { result } = await runRegisteredCommandForTest(commands, { command, options, pmRoot });
+  return (result as { output: string }).output;
+}
+
+test("a cluster with many members names the oldest five and says how many are left", async (t) => {
+  const { pmRoot, client } = await fillWorkspace(t, 8, () => "Water the plants", () => false);
+  const items = (await client.listAllComplete()).items as PmItem[];
+  // The last id is the oldest item, so the order by age differs from the order by id.
+  const oldest = items.map(({ id }) => id).sort().at(-1)!;
+  const dated = items.map((item) => ({ ...item, created_at: item.id === oldest ? "2026-01-01T00:00:00.000Z" : "2026-02-01T00:00:00.000Z" }));
+  const summary = await collectGovernanceSignals(dated, { pmRoot });
+  const [cluster] = summary.duplicateClusters;
+  assert.equal(cluster?.items.length, 5);
+  assert.equal(cluster.itemsTotal, 8);
+  assert.equal(cluster.items[0]?.id, oldest);
+  const commands = cluster.remediation.split(" && ");
+  assert.equal(commands.length, 4);
+  assert.ok(commands.every((command) => command.endsWith(`--dep id=${oldest},kind=related`)));
+  assert.match(renderTextGovernance(summary), /^ {4}\+3 more$/m);
+  assert.match(renderMarkdownGovernance(summary), /^ {2}- \+3 more$/m);
+  assert.match(await runBrief(pmRoot, "brief prompt", {}), /, \+3 more$/m);
+});
+
+test("a cluster with five members names all of them, without a total", async (t) => {
+  const { pmRoot } = await fillWorkspace(t, 5, () => "Water the plants", () => false);
+  const { duplicateClusters: [cluster] } = await collectGovernanceSignals([], { pmRoot });
+  assert.equal(cluster?.items.length, 5);
+  assert.equal(cluster.itemsTotal, undefined);
+});
+
+test("a project too large for one duplicate search still compares its unfinished work, and says what it left out", async (t) => {
+  const { pmRoot } = await fillWorkspace(t, 1_500, (index) => index < 2 ? "Repair the watering can" : `Plant row number ${index}`, (index) => index >= 2);
+  const summary = await collectGovernanceSignals([], { pmRoot });
+  assert.equal(summary.duplicateClustersTotal, 1);
+  assert.deepEqual(summary.duplicateClusters[0]?.items.map(({ title }) => title), ["Repair the watering can", "Repair the watering can"]);
+  assert.deepEqual(summary.notChecked, ["duplicates among finished items (too many items for one search)"]);
+});
+
+test("a check that did not run is named in every format, also without a finding", async () => {
+  const item = { id: "pm-a", title: "Water the plants", type: "Task", status: "open" };
+  const governance = await collectGovernanceSignals([item], { pmRoot: "/no/such/place" });
+  assert.deepEqual(governance.notChecked, ["duplicates (tracker_root_missing)"], "the reason holds no path of this machine");
+  assert.equal(governanceIsEmpty(governance), false);
+  assert.equal(governanceIsEmpty({ ...governance, notChecked: undefined }), true);
+  const line = /^Not checked: duplicates \(tracker_root_missing\)$/m;
+  assert.match(renderTextGovernance(governance), line);
+  assert.match(renderMarkdownGovernance(governance), line);
+  const brief = buildBrief([item], { governance });
+  assert.match(renderMarkdownBrief(brief), line);
+  assert.match(renderSlackBrief(brief), line);
+  assert.match(renderAgentPrompt(brief), /^- not checked: duplicates \(tracker_root_missing\)$/m);
+});
+
+test("the secret check sees names, lists and nested texts, and reports the field", async (t) => {
+  const { pmRoot } = await nativeWorkspace(t, "brief-secrets-", "secrets");
+  const value = "a1B2c3D4e5F6g7H8i9J0";
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const { secretFindings } = await collectGovernanceSignals([
+    { id: "pm-plain", title: "A plain title", description: value },
+    { id: "pm-named", title: "Named", password: value } as PmItem,
+    { id: "pm-list", title: "List", tags: ["garden", token] },
+    { id: "pm-deep", title: "Deep", comments: [{ text: "fine" }, { text: `Use ${token}` }] } as PmItem,
+  ], { pmRoot });
+  assert.deepEqual(secretFindings.map(({ itemId, field, rule }) => [itemId, field, rule]), [
+    ["pm-named", "password", "password_assignment"],
+    ["pm-list", "tags", "github_token"],
+    ["pm-deep", "comments.text", "github_token"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(secretFindings), new RegExp(`${token}|${value}`));
+});
+
+test("the brief keeps items whose type comes from another package", async (t) => {
+  const { workspace, pmRoot } = await nativeWorkspace(t, "brief-types-", "types");
+  await installBriefFixture(pmRoot);
+  const extension = join(pmRoot, "extensions/garden");
+  await mkdir(extension, { recursive: true });
+  await writeFile(join(extension, "manifest.json"), JSON.stringify({ name: "garden", version: "1.0.0", entry: "index.js", capabilities: ["schema"] }));
+  await writeFile(join(extension, "package.json"), JSON.stringify({ name: "garden", version: "1.0.0", type: "module" }));
+  await writeFile(join(extension, "index.js"), 'export default { activate(api) { api.registerItemTypes([{ name: "Plant", folder: "plants" }]); } };\n');
+  await prepareNoGitCli(workspace);
+  const pm = noGitCli(workspace, pmRoot, 60_000);
+  const run = (...args: string[]): string => {
+    const { status, stdout, stderr } = pm(args);
+    assert.equal(status, 0, stderr);
+    return stdout;
+  };
+  const created = JSON.parse(run("create", "--type", "Plant", "--title", "Tomato by the window", "--description", "Needs water", "--priority", "0", "--json")) as { id?: string; item?: { id: string } };
+  const id = created.item?.id ?? created.id!;
+  const brief = JSON.parse(run("brief", "--json")) as { nextItems?: Array<{ id: string; type: string }> };
+  assert.match(JSON.stringify(brief), new RegExp(id));
+  // Without a client from the host, the package finds the type on its own.
+  assert.match(await runBrief(pmRoot, "brief next", { format: "json" }), new RegExp(id));
+});
+
+test("the order of the next work comes from pm, and from the brief itself when pm cannot answer", async (t) => {
+  const { pmRoot, client } = await nativeWorkspace(t, "brief-order-", "order");
+  const ids: string[] = [];
+  for (const priority of ["3", "0", "1"]) ids.push((await client.create({ title: `Priority ${priority}`, type: "Task", description: "Ordered", priority })).item.id);
+  const [third, first, second] = ids;
+  assert.deepEqual(readNextOrderedIds(pmRoot, { limit: 10 }), [first, second, third]);
+  const { commands } = await activateBrief();
+  const next = async (refuses: boolean) => {
+    const host = new PmClient({ pmRoot, noExtensions: true });
+    if (refuses) host.next = () => Promise.reject(new Error("no order today"));
+    const { result } = await runRegisteredCommandForTest(commands, {
+      command: "brief next", options: { format: "json" }, pmRoot, sdk: createExtensionCommandSdk(pmRoot, host),
+    });
+    return (JSON.parse((result as { output: string }).output) as { next: Array<{ id: string }> }).next.map(({ id }) => id);
+  };
+  assert.deepEqual(await next(false), [first, second, third]);
+  assert.deepEqual(await next(true), [first, second, third]);
+});
+
+test("the duplicate search compares a filtered item with every other one, in a small and in a too large project", async (t) => {
+  for (const count of [40, 1_500]) {
+    const { pmRoot, client } = await fillWorkspace(t, count, (index) => index < 25 ? "Repair the watering can" : `Plant row number ${index}`, (index) => index > 0);
+    const { items } = await client.listAllComplete();
+    const [open] = items.filter(({ title, status }) => status === "open" && title === "Repair the watering can");
+    const report = JSON.parse(await runBrief(pmRoot, "brief duplicates", { format: "json", status: "open", limit: "100" })) as DuplicateSweepSummary;
+    assert.equal(report.scanned, 2, "the open copy and the original item");
+    // One pass finds all 24 closed copies; a search per item stops at 20.
+    assert.equal(report.total, count === 40 ? 24 : 20);
+    assert.ok(report.pairs.every((pair) => pair.items.some(({ id }) => id === open!.id) && pair.reason === "exact_title" && pair.score === 1));
+  }
+});
+
+test("a duplicate search passes on every other error", async (t) => {
+  const { commands } = await activateBrief();
+  const { client } = await nativeWorkspace(t, "brief-gone-", "gone");
+  const pmRoot = "/no/such/place";
+  await assert.rejects(
+    runRegisteredCommandForTest(commands, { command: "brief duplicates", options: {}, pmRoot, sdk: createExtensionCommandSdk(pmRoot, client) }),
+    { code: "tracker_root_missing" },
+  );
+});
