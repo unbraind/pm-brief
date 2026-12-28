@@ -6,6 +6,10 @@
 
 - The brief recommends work whose status is blocked ([pm-brief-blocked-status-next](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-blocked-status-next.toon))
 
+### Other
+
+- Describe the declarations that the docstring check did not see ([pm-brief-docstrings-after-interfaces](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/chores/pm-brief-docstrings-after-interfaces.toon))
+
 ## 2026.12.27 - 2026-12-27
 
 ### Fixed

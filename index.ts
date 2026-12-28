@@ -177,6 +177,10 @@ export interface BriefOptions {
   mergeDecisions?: MergeDecisionsSummary;
 }
 
+/** One tracker item reduced to what the brief shows. `rankingScore`, `confidence` and
+ * `rankingReasons` come from the local evidence scorer, `whyNow` is the one-line reason
+ * the item is (or is not) worth starting now, and `tokenCostEstimate` is the budget of
+ * the item's compacted context, used to fit the brief into its token budget. */
 export interface BriefItem {
   id: string;
   title: string;
@@ -202,6 +206,8 @@ export interface BriefItem {
   mergeCompromised?: boolean;
 }
 
+/** The contributions that add up to a `rankingScore`, one per signal, so an
+ * explanation can show why an item ranked where it did. */
 export interface NextItemScoreBreakdown {
   total: number;
   priority: number;
@@ -215,6 +221,8 @@ export interface NextItemScoreBreakdown {
   deadline: number;
 }
 
+/** One ranked candidate of `brief next --explain`: its position, the item, the breakdown of
+ * its score and how many of its dependencies and dependents are active. */
 export interface NextItemExplanation {
   rank: number;
   item: BriefItem;
@@ -223,6 +231,8 @@ export interface NextItemExplanation {
   activeDependents: number;
 }
 
+/** A blocking relationship the brief lists. `title` and `status` belong to the blocking
+ * item and are absent when that item is external or was not found in the workspace. */
 export interface BriefBlocker {
   itemId: string;
   blockedBy: string;
@@ -231,6 +241,9 @@ export interface BriefBlocker {
   status?: string;
 }
 
+/** A reason an open item may trip up a handoff: a visible dependency, a deadline that
+ * passed, a blocked status (with the blocker's own words as `note`) or stale context. The
+ * brief lists what may have gone unnoticed first, intentional blocks next, mere age last. */
 export interface BriefRisk {
   itemId: string;
   severity: "low" | "medium" | "high";
@@ -239,6 +252,8 @@ export interface BriefRisk {
   note?: string;
 }
 
+/** An item whose context has not been updated for `daysStale` days. The brief turns each
+ * finding into a suggested `pm append` that refreshes the context. */
 export interface StaleContextFinding {
   itemId: string;
   title: string;
@@ -246,6 +261,8 @@ export interface StaleContextFinding {
   daysStale: number;
 }
 
+/** One recorded tracker event, shown in the recent-activity section that is read from the
+ * item histories only while `--include-history` is set. */
 export interface BriefActivity {
   timestamp: string;
   author?: string;
@@ -254,6 +271,9 @@ export interface BriefActivity {
   message?: string;
 }
 
+/** One item closed inside the momentum window, newest first. `cycleDays` is the time from
+ * creation to close in days and is absent when the creation time is unknown or later than the
+ * close. */
 export interface MomentumClose {
   id: string;
   title: string;
@@ -262,12 +282,17 @@ export interface MomentumClose {
   cycleDays?: number;
 }
 
+/** Cycle-time statistics in days over the closed items that have a cycle time. The sample size
+ * tells how much the median and the 90th percentile are worth. */
 export interface MomentumCycleTime {
   sampleSize: number;
   medianDays: number;
   p90Days: number;
 }
 
+/** What closed in the last `windowDays`: how many items, split by type, and how many per day.
+ * `cycleTime` is present only when at least one closed item has a cycle time, and `recent`
+ * holds at most five closes. */
 export interface MomentumSummary {
   windowDays: number;
   closedCount: number;
@@ -277,6 +302,9 @@ export interface MomentumSummary {
   recent: MomentumClose[];
 }
 
+/** A pm command the brief suggests for an item: refresh its stale context or inspect a
+ * relationship before changing code. Both need a person's own words or judgment, so
+ * `safeToAutoApply` is never true. */
 export interface RecommendedPmUpdate {
   itemId: string;
   command: string;
@@ -284,6 +312,8 @@ export interface RecommendedPmUpdate {
   safeToAutoApply: boolean;
 }
 
+/** A one-line observation for the reader: a `warning` when something could mislead them,
+ * `info` otherwise, with the action that resolves it when there is one. */
 export interface BriefInsight {
   level: "info" | "warning";
   message: string;
@@ -297,6 +327,10 @@ export interface BriefOmissions {
   retrieve: string;
 }
 
+/** The whole brief as the commands return and render it: focus, next, blockers, risks, stale
+ * context, momentum, decisions, recent activity when requested, suggested updates and
+ * insights. `budget` records whether the content had to be compacted to fit, and
+ * `omissions` what that removed. */
 export interface AgentBrief {
   /** Present after budget compaction; counts refer to section entries, not unique items. */
   omissions?: BriefOmissions;
@@ -471,6 +505,8 @@ export interface GovernanceSummary {
   generatedAt: string;
 }
 
+/** One recorded tracker event as the delta reads it: when, by whom and which operation, with
+ * the JSON patch it applied when one was recorded and the hashes around it. */
 export interface DeltaActivityEntry {
   ts: string;
   author?: string;
@@ -486,6 +522,9 @@ export interface DeltaActivityEntry {
   message?: string;
 }
 
+/** What changed on one item inside the delta window, as flags and counts rather than diffs.
+ * `changeRank` orders the items for display: created first, then closed or canceled, reopened,
+ * a status or priority change, everything else last. */
 export interface DeltaItemChange {
   id: string;
   title: string;
@@ -512,6 +551,8 @@ export interface DeltaItemChange {
   changeRank: number;
 }
 
+/** The delta of a workspace between two points in time: totals over all items, the change of
+ * each item, and how much was cut when the output did not fit its budget. */
 export interface DeltaSummary {
   since: string;
   until?: string;
@@ -3426,12 +3467,18 @@ export interface DivergeEvent {
   after_hash?: string;
 }
 
+/** The history events of one item on one side of the comparison, with whether the item's
+ * `.toon` file exists on that side and how many of its history lines could not be parsed. */
 export interface DivergeItemSide {
   events: DivergeEvent[];
   itemPresent: boolean;
   malformedLines?: number;
 }
 
+/** An item's three-way verdict. New events on one side only are `head-only` or `base-only`,
+ * none is `unchanged`. With new events on both sides the item is a `duplicate-id` (both sides
+ * created an item the common ancestor lacks), a `delete-vs-edit` (one side removed it), a
+ * `field-collision` (both edited the same field) or `union-safe` (they touched different fields). */
 export type DivergeKind =
   | "head-only"
   | "base-only"
@@ -3475,6 +3522,9 @@ export interface DivergeItem {
   };
 }
 
+/** Whether the field-aware merge fence is installed: the two `.gitattributes` entries and the
+ * two `git config` drivers. `missing` names each absent piece; without the fence even
+ * `union-safe` items conflict. */
 export interface FenceStatus {
   attributesInstalled: boolean;
   driversConfigured: boolean;
@@ -3482,6 +3532,8 @@ export interface FenceStatus {
   missing: string[];
 }
 
+/** The result of comparing one ref with another: the refs and their common ancestor, the
+ * fence state, one verdict per item either side touched, and the overall verdict. */
 export interface DivergenceSummary {
   base: string;
   head: string;
@@ -4519,6 +4571,7 @@ function pairItemId(left: string, right: string): string {
   return left < right ? `${left}|${right}` : `${right}|${left}`;
 }
 
+/** Reduce an item to the fields the duplicate report shows for one member of a pair. */
 function duplicatePairItem(item: PmItem): DuplicatePairItem {
   return {
     id: item.id,
