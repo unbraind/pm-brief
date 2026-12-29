@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { PmClient, createExtensionCommandSdk } from "@unbrained/pm-cli/sdk";
+import { PmClient, createExtensionCommandSdk, scanMutationSecrets } from "@unbrained/pm-cli/sdk";
 import { runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
 import {
-  buildBrief, collectGovernanceSignals, governanceIsEmpty, renderAgentPrompt, renderMarkdownBrief, renderMarkdownGovernance,
+  buildBrief, collectGovernanceSignals, findItemSecrets, governanceIsEmpty, renderAgentPrompt, renderMarkdownBrief, renderMarkdownGovernance,
   renderSlackBrief, renderTextGovernance, readNextOrderedIds, type DuplicateSweepSummary, type PmItem,
 } from "../index.ts";
 import { activateBrief } from "./support/brief-activation.ts";
@@ -53,6 +53,15 @@ test("a cluster with many members names the oldest five and says how many are le
   assert.match(await runBrief(pmRoot, "brief prompt", {}), /, \+3 more$/m);
 });
 
+test("members without a date come after the dated ones, and the oldest is always named", async (t) => {
+  const { pmRoot, client } = await fillWorkspace(t, 8, () => "Water the plants", () => false);
+  const ids = (await client.listAllComplete()).items.filter(({ title }) => title === "Water the plants").map(({ id }) => id).sort();
+  const summary = await collectGovernanceSignals([
+    { id: ids[7]!, created_at: "2026-01-01T00:00:00Z" }, { id: ids[6]!, created_at: "2026-01-02T00:00:00Z" }, { id: ids[0]!, created_at: "no date" },
+  ], { pmRoot });
+  assert.deepEqual(summary.duplicateClusters[0]?.items.map(({ id }) => id), [ids[7], ids[6], ids[0], ids[1], ids[2]]);
+});
+
 test("a cluster with five members names all of them, without a total", async (t) => {
   const { pmRoot } = await fillWorkspace(t, 5, () => "Water the plants", () => false);
   const { duplicateClusters: [cluster] } = await collectGovernanceSignals([], { pmRoot });
@@ -65,7 +74,7 @@ test("a project too large for one duplicate search still compares its unfinished
   const summary = await collectGovernanceSignals([], { pmRoot });
   assert.equal(summary.duplicateClustersTotal, 1);
   assert.deepEqual(summary.duplicateClusters[0]?.items.map(({ title }) => title), ["Repair the watering can", "Repair the watering can"]);
-  assert.deepEqual(summary.notChecked, ["duplicates among finished items (too many items for one search)"]);
+  assert.deepEqual(summary.notChecked, ["duplicates of finished items (too many items for one search)"]);
 });
 
 test("a check that did not run is named in every format, also without a finding", async () => {
@@ -99,6 +108,30 @@ test("the secret check sees names, lists and nested texts, and reports the field
     ["pm-deep", "comments.text", "github_token"],
   ]);
   assert.doesNotMatch(JSON.stringify(secretFindings), new RegExp(`${token}|${value}`));
+});
+
+test("the quick secret check finds an item exactly when the full scan of the SDK does", () => {
+  const value = "a1B2c3D4e5F6g7H8i9J0";
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const names = ["title", "password", "api_key", "note", token, "tags", "0"];
+  const values = [value, token, `first\n${token}`, `say "token": "${value}"`, "plain words", "", 1234567890123, 7, true, null, [], {}];
+  let seed = 11;
+  const pick = <T,>(list: readonly T[]): T => list[(seed = (seed * 48_271) % 2_147_483_647) % list.length]!;
+  const build = (depth: number): unknown => {
+    const kind = depth === 0 ? "value" : pick(["value", "list", "object"]);
+    if (kind === "value") return pick(values);
+    const size = pick([1, 2]);
+    if (kind === "list") return Array.from({ length: size }, () => build(depth - 1));
+    return Object.fromEntries(Array.from({ length: size }, () => [pick(names), build(depth - 1)]));
+  };
+  let found = 0;
+  for (let round = 0; round < 3_000; round++) {
+    const item = { id: "pm-a", [pick(names)]: build(3) };
+    const expected = scanMutationSecrets(item);
+    assert.deepEqual(findItemSecrets(item), expected, JSON.stringify(item));
+    if (expected.length > 0) found++;
+  }
+  assert.ok(found > 500 && found < 2_800, `both outcomes must occur (${found} with a finding)`);
 });
 
 test("the brief keeps items whose type comes from another package", async (t) => {
@@ -156,9 +189,31 @@ test("the duplicate search compares a filtered item with every other one, in a s
   }
 });
 
+test("more clusters than the SDK returns hide no pair of a filtered item, and the brief says that it stopped", async (t) => {
+  const { pmRoot } = await fillWorkspace(t, 2_010, (index) => `Word${index >> 1} text${index >> 1}`, (index) => index < 2_006);
+  const report = JSON.parse(await runBrief(pmRoot, "brief duplicates", { format: "json", status: "open" })) as DuplicateSweepSummary;
+  assert.deepEqual([report.scanned, report.total], [5, 2]);
+  const { duplicateClustersTotal, notChecked } = await collectGovernanceSignals([], { pmRoot });
+  assert.equal(duplicateClustersTotal, 1_000);
+  assert.deepEqual(notChecked, ["duplicates after the first 1000 clusters"]);
+});
+
+test("a filter that leaves no item starts no search", async (t) => {
+  const { commands } = await activateBrief();
+  const { client } = await nativeWorkspace(t, "brief-none-", "none");
+  const pmRoot = "/no/such/place";
+  // The search itself would fail here, because the place does not exist.
+  const { result } = await runRegisteredCommandForTest(commands, {
+    command: "brief duplicates", options: { since: "2999-01-01", format: "json" }, pmRoot, sdk: createExtensionCommandSdk(pmRoot, client),
+  });
+  const report = JSON.parse((result as { output: string }).output) as DuplicateSweepSummary;
+  assert.deepEqual([report.scanned, report.total], [0, 0]);
+});
+
 test("a duplicate search passes on every other error", async (t) => {
   const { commands } = await activateBrief();
   const { client } = await nativeWorkspace(t, "brief-gone-", "gone");
+  await client.create({ title: "One item", type: "Task", description: "To compare" });
   const pmRoot = "/no/such/place";
   await assert.rejects(
     runRegisteredCommandForTest(commands, { command: "brief duplicates", options: {}, pmRoot, sdk: createExtensionCommandSdk(pmRoot, client) }),

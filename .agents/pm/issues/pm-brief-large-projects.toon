@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags: []
 created_at: "2026-12-28T22:54:09.165Z"
-updated_at: "2026-12-28T23:38:41.587Z"
+updated_at: "2026-12-29T00:15:10.061Z"
 closed_at: "2026-12-28T23:38:40.507Z"
 completed_at: "2026-12-28T23:38:40.507Z"
 author: claude-orchestrator
@@ -16,6 +16,8 @@ repro_steps: "Run pm brief --json in a project with 2,400 items and 22 packages"
 resolution: "All brief commands use the client of the running pm, which knows the item types of all packages. An item is checked for secrets as one text with its field names first, and text by text only on a finding. When pm refuses the duplicate search, the brief compares the unfinished items and says so in notChecked. A cluster names its five oldest members and the total. brief duplicates compares all items in one pass and falls back to one search per candidate."
 expected_result: "An answer in the time of about two pm list calls, that says when the duplicate search covered only a part"
 actual_result: "300 items: 9 to 2.4 seconds, 1.5 times pm list. 2,400 items: 21 to 28 seconds before, 7 to 9 after, 3 to 4 times pm list; the rest is the governance scan of pm, without it 1.2 times. brief duplicates with 300 items: 10 to 2 seconds with the same pairs. 673 tests pass, coverage 100 percent."
+comments[1]{created_at,author,text}:
+  "2026-12-29T00:15:10.060Z",claude-orchestrator,"Review of the pull request found five gaps, all repaired: the quick secret check now also covers names, numbers and names further up, compared with the SDK on 180,000 random items without a miss; the SDK returns 100 clusters by default and 1,000 at most without saying so, now 1,000 are requested and reaching that is reported; members without a date sort last; a filter that leaves no item starts no search; the note says that duplicates of finished items were left out."
 files[4]{path,scope}:
   index.ts,project
   README.md,project

@@ -1436,6 +1436,8 @@ const GOVERNANCE_DUPLICATE_THRESHOLD = 0.6;
 const GOVERNANCE_STALE_HOURS = 72;
 /** Per-section caps applied before budget compaction; the brief never dumps an unbounded list. */
 const GOVERNANCE_MAX_CLUSTERS = 3;
+/** The most clusters that the SDK returns; without it, 100. It does not say that it left some out. */
+const MAX_CLUSTERS = 1000;
 /** Members named per duplicate cluster. A project with thousands of items has clusters of 60 and more. */
 const GOVERNANCE_MAX_MEMBERS = 5;
 const GOVERNANCE_MAX_STALE = 5;
@@ -1579,16 +1581,13 @@ function secretFieldFromPath(path: string): string {
     .trim() || "(unknown field)";
 }
 
-/** Order the members of a cluster by age, and by id where the age is equal or unknown. */
+/** Order the members of a cluster by age. Members without a date come last, and the id decides a tie. */
 function oldestFirst(items: DuplicateCluster["items"], itemsById: ReadonlyMap<string, PmItem>): DuplicateCluster["items"] {
-  return [...items].sort((a, b) => {
-    const aCreated = Date.parse(itemsById.get(a.id)?.created_at ?? "");
-    const bCreated = Date.parse(itemsById.get(b.id)?.created_at ?? "");
-    if (Number.isFinite(aCreated) && Number.isFinite(bCreated) && aCreated !== bCreated) {
-      return aCreated - bCreated;
-    }
-    return a.id.localeCompare(b.id);
-  });
+  const created = (id: string): number => {
+    const time = Date.parse(itemsById.get(id)?.created_at ?? "");
+    return Number.isFinite(time) ? time : Number.MAX_VALUE;
+  };
+  return [...items].sort((a, b) => created(a.id) - created(b.id) || a.id.localeCompare(b.id));
 }
 
 /**
@@ -1699,15 +1698,38 @@ function toGovernanceStorageFindings(scan: StorageIntegrityScanResult): Governan
   return findings;
 }
 
+/** Field names by whether the SDK scanner takes a text below them for a secret, as below `password`. */
+const secretNames = new Map<string, boolean>();
+
+/** Ask the scanner once per name, with a text that it accepts below any other name. */
+function isSecretName(name: string): boolean {
+  let isSecret = secretNames.get(name);
+  if (isSecret === undefined) {
+    isSecret = scanMutationSecrets({ [name]: "a1B2c3D4e5F6g7H8i9J0" }).length > 0;
+    secretNames.set(name, isSecret);
+  }
+  return isSecret;
+}
+
 /**
- * Write every text of a value on a line of its own, behind the name of its field.
- * The name belongs to the finding: a detector takes `password: …` for a secret,
- * and the same text below another name not.
+ * Write a value as lines: every name, because it can be a secret itself, and every
+ * text and number, once more behind each name above it that makes it a secret.
  */
-function fieldLines(value: unknown, name = ""): string {
-  if (typeof value === "string") return `${name}: ${value}`;
-  if (value === null || typeof value !== "object") return "";
-  return Object.entries(value).map(([key, entry]) => fieldLines(entry, Array.isArray(value) ? name : key)).filter(Boolean).join("\n");
+function secretLines(value: unknown, names: readonly string[] = []): string[] {
+  if (value === null || typeof value !== "object") {
+    return [String(value), ...names.map((name) => `${JSON.stringify(name)}: ${JSON.stringify(String(value))}`)];
+  }
+  if (Array.isArray(value)) return value.flatMap((entry) => secretLines(entry, names));
+  return Object.entries(value).flatMap(([name, entry]) => [name, ...secretLines(entry, isSecretName(name) ? [...names, name] : names)]);
+}
+
+/**
+ * Find the credentials in an item with the shared SDK scanner. The scanner takes
+ * about 15 times as long for an object as for the same content in one text, and
+ * most items have no finding, so only an item with one is read field by field.
+ */
+export function findItemSecrets(item: object): SecretGuardFinding[] {
+  return scanMutationSecrets(secretLines(item).join("\n")).length === 0 ? [] : scanMutationSecrets(item);
 }
 
 /**
@@ -1719,11 +1741,9 @@ function fieldLines(value: unknown, name = ""): string {
 function scanItemSecrets(items: readonly PmItem[]): GovernanceSecretFinding[] {
   const findings: GovernanceSecretFinding[] = [];
   for (const item of items) {
-    // Reading an item text by text takes about 15 times as long, and most items have no finding.
-    if (scanMutationSecrets(fieldLines(item)).length === 0) continue;
     // Pass the whole item as the payload so the SDK inspects every string leaf
     // (title, description, body, and any custom string field).
-    const raw: SecretGuardFinding[] = scanMutationSecrets(item);
+    const raw = findItemSecrets(item);
     for (const finding of raw) {
       const field = secretFieldFromPath(finding.path);
       findings.push({
@@ -1862,19 +1882,25 @@ function reasonOf(error: unknown): string {
 
 /**
  * Search the whole project for duplicates, and only its unfinished work when pm
- * refuses that: above a million pairs, from about 1,400 items on.
+ * refuses that: above a million pairs, which can happen from about 1,400 items on.
  *
  * @returns The clusters, and what was left out.
  */
 async function findClusters(pmRoot: string, threshold: number): Promise<{ clusters: DuplicateCluster[]; leftOut: string[] }> {
+  const leftOut: string[] = [];
+  let options: Parameters<typeof findDuplicateClusters>[0] = { pmRoot, threshold, limit: MAX_CLUSTERS };
+  let result: Awaited<ReturnType<typeof findDuplicateClusters>>;
   try {
-    return { clusters: (await findDuplicateClusters({ pmRoot, threshold })).clusters, leftOut: [] };
+    result = await findDuplicateClusters(options);
   } catch (error) {
     if (!isTooManyPairs(error)) throw error;
     const registry = resolveRuntimeStatusRegistry((await readSettings(pmRoot)).schema);
-    const statuses = registry.definitions.map(({ id }) => id).filter((status) => !statusIsTerminal(status, registry));
-    return { clusters: (await findDuplicateClusters({ pmRoot, threshold, statuses })).clusters, leftOut: ["duplicates among finished items (too many items for one search)"] };
+    options = { ...options, statuses: registry.definitions.map(({ id }) => id).filter((status) => !statusIsTerminal(status, registry)) };
+    leftOut.push("duplicates of finished items (too many items for one search)");
+    result = await findDuplicateClusters(options);
   }
+  if (result.count >= MAX_CLUSTERS) leftOut.push(`duplicates after the first ${MAX_CLUSTERS} clusters`);
+  return { clusters: result.clusters, leftOut };
 }
 
 /**
@@ -4790,12 +4816,14 @@ export async function scanCandidatesForDuplicates(
  * Compare all items in one pass and keep the pairs that hold a candidate, so a new
  * item is still compared with every old one. The pairs and scores equal those of
  * one search per candidate, which needs about a hundred times as long and stops at
- * 20 matches. Only when pm refuses the pass (more than a million pairs), the
- * candidates are searched one by one.
+ * 20 matches. Only when pm refuses the pass (more than a million pairs) or reaches
+ * its limit of clusters, the candidates are searched one by one.
  */
 async function findDuplicateMatches(candidates: readonly PmItem[], pmRoot: string, threshold: number): Promise<Map<string, SimilarItemMatch[]>> {
+  if (candidates.length === 0) return new Map();
   try {
-    const { clusters } = await findDuplicateClusters({ pmRoot, threshold });
+    const { clusters, count } = await findDuplicateClusters({ pmRoot, threshold, limit: MAX_CLUSTERS });
+    if (count >= MAX_CLUSTERS) return await scanCandidatesForDuplicates(candidates, pmRoot, threshold);
     const matches = new Map(candidates.map(({ id }): [string, SimilarItemMatch[]] => [id, []]));
     for (const cluster of clusters) {
       const members = new Map(cluster.items.map((item) => [item.id, item]));

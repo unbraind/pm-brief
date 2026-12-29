@@ -251,7 +251,7 @@ oldest members and the number of the others.
 **What did not run is named too.** pm refuses a duplicate search with more than a
 million pairs to compare, which can happen from about 1,400 items on.
 The brief then compares the unfinished items and says
-`Not checked: duplicates among finished items`. In JSON it is
+`Not checked: duplicates of finished items`. In JSON it is
 `governance.notChecked`. Without that line, all checks ran.
 
 ### Post-merge duplicate sweep (`pm brief duplicates`)
