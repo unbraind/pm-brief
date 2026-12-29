@@ -113,8 +113,8 @@ test("the secret check sees names, lists and nested texts, and reports the field
 test("the quick secret check finds an item exactly when the full scan of the SDK does", () => {
   const value = "a1B2c3D4e5F6g7H8i9J0";
   const token = `ghp_${"a1B2".repeat(9)}`;
-  const names = ["title", "password", "api_key", "dbPassword", "private_key", "sessionToken", "note", token, "tags", "0", "body", "text"];
-  const values = [value, token, `first\n${token}`, `say "token": "${value}"`, "plain words", "", 1234567890123, 7, true, null, [], {}];
+  const names = ["title", "password", "api_key", "dbPassword", "private_key", "sessionToken", "_password-token", "API-KEY", "pwd", "dbPassPhrase", "_authToken", "note", token, "tags", "0", "body", "text"];
+  const values = [value, "sk_live_abcdefghijklmnop", token, `first\n${token}`, `say "token": "${value}"`, "plain words", "", 1234567890123, 7, true, null, [], {}];
   let seed = 11;
   const pick = <T,>(list: readonly T[]): T => list[(seed = (seed * 48_271) % 2_147_483_647) % list.length]!;
   const build = (depth: number): unknown => {

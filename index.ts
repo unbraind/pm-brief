@@ -1698,17 +1698,17 @@ function toGovernanceStorageFindings(scan: StorageIntegrityScanResult): Governan
   return findings;
 }
 
-/** Field names by whether the SDK scanner takes a text below them for a secret, as below `password`. */
-const secretNames = new Map<string, boolean>();
+/**
+ * Words in a field name that make the text below it a secret for the SDK scanner.
+ * It looks for them at the end of a name, such as `dbPassword` or `api-key`. This
+ * is wider on purpose: a name too many costs a little time, a name too few would
+ * hide a finding.
+ */
+const SECRET_NAME = /pass|pwd|secret|token|key/;
 
-/** Ask the scanner once per name, with a text that it accepts below any other name. */
+/** Whether the SDK scanner may judge the texts below this name by rules of their own. */
 function isSecretName(name: string): boolean {
-  let isSecret = secretNames.get(name);
-  if (isSecret === undefined) {
-    isSecret = scanMutationSecrets({ [name]: "a1B2c3D4e5F6g7H8i9J0" }).length > 0;
-    secretNames.set(name, isSecret);
-  }
-  return isSecret;
+  return SECRET_NAME.test(name.normalize("NFKC").toLowerCase());
 }
 
 /**
