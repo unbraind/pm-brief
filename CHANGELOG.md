@@ -6,6 +6,13 @@
 
 - pm brief is slow in a large project and hides a check that did not run ([pm-brief-large-projects](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-large-projects.toon))
 
+### Other
+
+- Adopt pm-cli 2026.11.24 host-aligned SDK behaviour ([pm-brief-0qj6](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/chores/pm-brief-0qj6.toon)) (recorded late, declared release v2026.11.24)
+- Adopt the released reusable Daily Release caller ([pm-brief-release-caller-rollout](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/tasks/pm-brief-release-caller-rollout.toon)) (recorded late, declared release v2026.11.15)
+- Close delivered pm items and reserve in progress for active work (2026-10-24) ([pm-brief-mws9](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/chores/pm-brief-mws9.toon)) (recorded late, declared release v2026.10.25)
+- Preserve generated changelog bytes on Windows checkouts ([pm-brief-changelog-lf](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/chores/pm-brief-changelog-lf.toon)) (recorded late, declared release v2026.11.24)
+
 ### Dependencies
 
 - Bump the pm-toolchain group with 4 updates ([#330](https://github.com/unbraind/pm-brief/pull/330))
