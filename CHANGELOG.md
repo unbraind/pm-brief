@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Items with a status of the project's own are reported as unreadable files ([pm-brief-own-schema-storage-check](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-own-schema-storage-check.toon))
+
 ## 2026.12.29 - 2026-12-29
 
 ### Fixed

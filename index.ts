@@ -35,6 +35,8 @@ import type {
 import { listMergeReceipts, findGitWorkspaceRoot } from "@unbrained/pm-cli/sdk/merge";
 import type { MergeDecisionReceipt, MergePreferredSide } from "@unbrained/pm-cli/sdk/merge";
 import {
+  getActiveExtensionRegistrations,
+  collectRegisteredItemFieldNames,
   certifyCompleteListResult, findSimilarItems, inspectCompleteListResult,
   readSettings, SETTINGS_DEFAULTS, resolveItemTypeRegistry, resolveRuntimeStatusRegistry,
   statusIsTerminal, normalizeStatusInput, indexBlockedByIds, resolveItemBlockers,
@@ -1841,7 +1843,12 @@ export async function collectGovernanceSignals(
       const settings = await readSettings(pmRoot);
       const typeRegistry = resolveItemTypeRegistry(settings);
       return toGovernanceStorageFindings(
-        await scanStorageIntegrity(pmRoot, parsedItemIds, typeRegistry.type_to_folder),
+        // The scan reads each file by the schema of the project. Without it, a status or a field of the project's own
+        // makes a sound file look unreadable.
+        await scanStorageIntegrity(pmRoot, parsedItemIds, typeRegistry.type_to_folder, {
+          schema: settings.schema,
+          extensionFieldNames: collectRegisteredItemFieldNames(getActiveExtensionRegistrations()),
+        }),
       );
     })(),
   ]);
