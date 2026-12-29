@@ -36,7 +36,7 @@
     "changelog:check": "pm-changelog --dependency-updates --pm-root .agents/pm --mode replace --output CHANGELOG.md --all-release-tags --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-brief/blob/main/.agents/pm --respect-item-release --check --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --include-empty",
     "release:notes": "pm-changelog --dependency-updates --pm-root .agents/pm --stdout --since-previous-tag --until-release-tag --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-brief/blob/main/.agents/pm --respect-item-release --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --github-step-summary --include-empty",
     "accept:packed": "node scripts/accept-packed.ts",
-    "release:check": "npm run typecheck && npm run lint && npm run duplication && npm run verify:release-workflow && npm run build && npm run docstring && npm run coverage && npm run audit:prod && npm run pack:dry-run && npm run accept:packed && npm run changelog:check && npm run verify:release-publish-attestation",
+    "release:check": "pm health --strict-exit --require-merge-drivers && npm run typecheck && npm run lint && npm run duplication && npm run verify:release-workflow && npm run build && npm run docstring && npm run coverage && npm run audit:prod && npm run pack:dry-run && npm run accept:packed && npm run changelog:check && npm run verify:release-publish-attestation",
     "prepublishOnly": "npm run release:check",
     "prepare": "node scripts/prepare-merge-driver.ts",
     "merge:install": "pm merge install",
