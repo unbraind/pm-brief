@@ -14,7 +14,7 @@ import { registerHandoffCommands } from "./handoff.ts";
 export { inspectHandoffRepair, renewHandoff, parseHandoffRenewal, previewHandoff, createHandoff, acknowledgeHandoff, inspectHandoff, parseHandoffContract, parseHandoffResponse, HandoffError } from "./handoff.ts";
 export type { HandoffCoveredEdge, HandoffCoveredEvidence, HandoffDependencySet, HandoffAcknowledgedGroup, HandoffRepair, HandoffRepairGroup, HandoffRepairChange, HandoffRenewal, HandoffRenewalGroup, HandoffContract, HandoffDocument, HandoffEvidence, HandoffOptions, HandoffPacket, HandoffPrompt, HandoffReceipt, HandoffRefusalCode, HandoffResponse, HandoffRevision, HandoffStatus } from "./handoff.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename as pathBasename, resolve as pathResolve, relative as pathRelative, sep as pathSep, isAbsolute as pathIsAbsolute } from "node:path";
 import { defineExtension } from "@unbrained/pm-cli/sdk/authoring";
@@ -39,7 +39,7 @@ import {
   readSettings, SETTINGS_DEFAULTS, resolveItemTypeRegistry, resolveRuntimeStatusRegistry,
   statusIsTerminal, normalizeStatusInput, indexBlockedByIds, resolveItemBlockers,
   isExternalDependencyReference, isExternalDependencySourceKind,
-  estimatePmOutputTokens, type RuntimeStatusRegistry,
+  estimatePmOutputTokens, PmClient, type RuntimeStatusRegistry,
 } from "@unbrained/pm-cli/sdk";
 
 export type { SimilarItemMatch } from "@unbrained/pm-cli/sdk";
@@ -425,8 +425,10 @@ export interface MergeDecisionsSummary {
 export interface GovernanceDuplicateCluster {
   /** Stable cluster key from the SDK (derived from the lexically first item id). */
   clusterId: string;
-  /** Member items, ordered by id, with the fields a brief needs. */
+  /** Member items with the fields a brief needs: all of a small cluster, ordered by id, or the oldest ones of a large cluster. */
   items: Array<{ id: string; title: string; status: string; type: string }>;
+  /** Number of items in the cluster, when `items` names only a part of them. */
+  itemsTotal?: number;
   /** Strongest pair score in the cluster on the 0..1 scale. */
   maxScore: number;
   /** Strongest deterministic match signal (`exact_title`, `issue_code`, or `title_token_jaccard`). */
@@ -503,6 +505,8 @@ export interface GovernanceSummary {
   staleThresholdHours: number;
   /** ISO timestamp the governance summary was generated. */
   generatedAt: string;
+  /** Checks that did not run or covered only a part, in words. Without them, no finding would look like a clean project. */
+  notChecked?: string[];
 }
 
 /** One recorded tracker event as the delta reads it: when, by whom and which operation, with
@@ -1432,6 +1436,10 @@ const GOVERNANCE_DUPLICATE_THRESHOLD = 0.6;
 const GOVERNANCE_STALE_HOURS = 72;
 /** Per-section caps applied before budget compaction; the brief never dumps an unbounded list. */
 const GOVERNANCE_MAX_CLUSTERS = 3;
+/** The most clusters that the SDK returns; without it, 100. It does not say that it left some out. */
+const MAX_CLUSTERS = 1000;
+/** Members named per duplicate cluster. A project with thousands of items has clusters of 60 and more. */
+const GOVERNANCE_MAX_MEMBERS = 5;
 const GOVERNANCE_MAX_STALE = 5;
 const GOVERNANCE_MAX_STORAGE = 5;
 const GOVERNANCE_MAX_SECRETS = 5;
@@ -1573,52 +1581,46 @@ function secretFieldFromPath(path: string): string {
     .trim() || "(unknown field)";
 }
 
-/**
- * Build the advisory remediation command for a duplicate cluster. Picks the
- * canonical member (oldest by `created_at`, falling back to id order) and
- * relates every other member to it. The command is output only.
- */
-function duplicateClusterRemediation(
-  cluster: DuplicateCluster,
-  itemsById: ReadonlyMap<string, PmItem>,
-): string {
-  if (cluster.items.length < 2) return "";
-  const sorted = [...cluster.items].sort((a, b) => {
-    const aCreated = Date.parse(itemsById.get(a.id)?.created_at ?? "");
-    const bCreated = Date.parse(itemsById.get(b.id)?.created_at ?? "");
-    if (Number.isFinite(aCreated) && Number.isFinite(bCreated) && aCreated !== bCreated) {
-      return aCreated - bCreated;
-    }
-    return a.id.localeCompare(b.id);
-  });
-  const canonical = sorted[0];
-  return sorted
-    .slice(1)
-    .map((other) => `pm update ${other.id} --dep id=${canonical.id},kind=related`)
-    .join(" && ");
+/** Order the members of a cluster by age. Members without a date come last, and the id decides a tie. */
+function oldestFirst(items: DuplicateCluster["items"], itemsById: ReadonlyMap<string, PmItem>): DuplicateCluster["items"] {
+  const created = (id: string): number => {
+    const time = Date.parse(itemsById.get(id)?.created_at ?? "");
+    return Number.isFinite(time) ? time : Number.MAX_VALUE;
+  };
+  return [...items].sort((a, b) => created(a.id) - created(b.id) || a.id.localeCompare(b.id));
 }
 
 /**
  * Convert a raw SDK `DuplicateCluster` into the brief's budget-friendly shape
- * with an actionable remediation command.
+ * with an advisory remediation command: it relates every other named member to
+ * the oldest one. The command is output only.
  */
 function toGovernanceDuplicateCluster(
   cluster: DuplicateCluster,
   itemsById: ReadonlyMap<string, PmItem>,
 ): GovernanceDuplicateCluster {
   const reason = cluster.matches[0]?.reason ?? "title_token_jaccard";
+  const [canonical, ...others] = oldestFirst(cluster.items, itemsById).slice(0, GOVERNANCE_MAX_MEMBERS);
+  const isPart = cluster.items.length > GOVERNANCE_MAX_MEMBERS;
   return {
     clusterId: cluster.id,
-    items: cluster.items.map((item) => ({
+    items: (isPart ? [canonical!, ...others] : cluster.items).map((item) => ({
       id: item.id,
       title: item.title,
       status: item.status,
       type: item.type,
     })),
+    ...(isPart ? { itemsTotal: cluster.items.length } : {}),
     maxScore: Math.round(cluster.max_score * 1000) / 1000,
     reason,
-    remediation: duplicateClusterRemediation(cluster, itemsById),
+    remediation: others.map((other) => `pm update ${other.id} --dep id=${canonical!.id},kind=related`).join(" && "),
   };
+}
+
+/** Say how many members of a cluster are not named, or nothing. */
+function unnamedMembers(cluster: GovernanceDuplicateCluster): string[] {
+  const count = (cluster.itemsTotal ?? cluster.items.length) - cluster.items.length;
+  return count > 0 ? [`+${count} more`] : [];
 }
 
 /**
@@ -1697,6 +1699,49 @@ function toGovernanceStorageFindings(scan: StorageIntegrityScanResult): Governan
 }
 
 /**
+ * Words in a field name that make the text below it a secret for the SDK scanner.
+ * It looks for them at the end of a name, such as `dbPassword` or `api-key`. This
+ * is wider on purpose: a name too many costs a little time, a name too few would
+ * hide a finding.
+ */
+const SECRET_NAME = /pass|pwd|secret|token|key/;
+
+/** Whether the SDK scanner may judge the texts below this name by rules of their own. */
+function isSecretName(name: string): boolean {
+  return SECRET_NAME.test(name.normalize("NFKC").toLowerCase());
+}
+
+/**
+ * Collect every name, text and number of a value.
+ *
+ * @returns Whether a name such as `password` is among them. The texts below it
+ * have rules of their own, so they need the full scan.
+ */
+function collectTexts(value: unknown, texts: string[]): boolean {
+  if (value === null || typeof value !== "object") {
+    texts.push(String(value));
+    return false;
+  }
+  if (Array.isArray(value)) return value.some((entry) => collectTexts(entry, texts));
+  return Object.entries(value).some(([name, entry]) => {
+    texts.push(name);
+    return isSecretName(name) || collectTexts(entry, texts);
+  });
+}
+
+/**
+ * Find the credentials in an item with the shared SDK scanner. The scanner takes
+ * about 15 times as long for an object as for the same content in one text, and
+ * most items have no finding. So only an item with a finding in its joined texts,
+ * or with a field such as `password`, is read field by field.
+ */
+export function findItemSecrets(item: object): SecretGuardFinding[] {
+  const texts: string[] = [];
+  const needsFullScan = collectTexts(item, texts) || scanMutationSecrets(texts.join("\n")).length > 0;
+  return needsFullScan ? scanMutationSecrets(item) : [];
+}
+
+/**
  * Scan every item's text fields for credential-shaped content using the shared
  * `scanMutationSecrets` primitive. Only the item id, the field path, and the
  * detector rule are reported — the matched secret value is NEVER returned by the
@@ -1707,7 +1752,7 @@ function scanItemSecrets(items: readonly PmItem[]): GovernanceSecretFinding[] {
   for (const item of items) {
     // Pass the whole item as the payload so the SDK inspects every string leaf
     // (title, description, body, and any custom string field).
-    const raw: SecretGuardFinding[] = scanMutationSecrets(item);
+    const raw = findItemSecrets(item);
     for (const finding of raw) {
       const field = secretFieldFromPath(finding.path);
       findings.push({
@@ -1787,7 +1832,7 @@ export async function collectGovernanceSignals(
   const parsedItemIds = new Set(items.map((item) => item.id));
   const itemsById = new Map(items.map((item) => [item.id, item]));
   const [duplicateResult, staleResult, storageResult] = await Promise.allSettled([
-    findDuplicateClusters({ pmRoot, threshold }),
+    findClusters(pmRoot, threshold),
     scanStaleInProgressItems(pmRoot, metadata, {
       threshold_hours: staleHours,
       now: new Date(generatedAt),
@@ -1800,6 +1845,11 @@ export async function collectGovernanceSignals(
       );
     })(),
   ]);
+  const notChecked = [
+    ...(duplicateResult.status === "fulfilled" ? duplicateResult.value.leftOut : [`duplicates (${reasonOf(duplicateResult.reason)})`]),
+    ...(staleResult.status === "rejected" ? [`stale work (${reasonOf(staleResult.reason)})`] : []),
+    ...(storageResult.status === "rejected" ? [`storage integrity (${reasonOf(storageResult.reason)})`] : []),
+  ];
   const allClusters = duplicateResult.status === "fulfilled"
     ? duplicateResult.value.clusters
       .map((cluster) => toGovernanceDuplicateCluster(cluster, itemsById))
@@ -1812,8 +1862,9 @@ export async function collectGovernanceSignals(
   let allSecrets: GovernanceSecretFinding[] = [];
   try {
     allSecrets = scanItemSecrets(items);
-  } catch {
+  } catch (error) {
     // Secret scanning is advisory; malformed custom data must not suppress the brief.
+    notChecked.push(`secrets (${reasonOf(error)})`);
   }
 
   return {
@@ -1828,7 +1879,37 @@ export async function collectGovernanceSignals(
     threshold,
     staleThresholdHours: staleHours,
     generatedAt,
+    ...(notChecked.length > 0 ? { notChecked } : {}),
   };
+}
+
+/** Name an error by its code. Its message can hold a path of this machine, and a brief is shared. */
+function reasonOf(error: unknown): string {
+  const { code, name } = error as { code?: unknown; name?: unknown };
+  return String(code ?? name ?? "unknown error");
+}
+
+/**
+ * Search the whole project for duplicates, and only its unfinished work when pm
+ * refuses that: above a million pairs, which can happen from about 1,400 items on.
+ *
+ * @returns The clusters, and what was left out.
+ */
+async function findClusters(pmRoot: string, threshold: number): Promise<{ clusters: DuplicateCluster[]; leftOut: string[] }> {
+  const leftOut: string[] = [];
+  let options: Parameters<typeof findDuplicateClusters>[0] = { pmRoot, threshold, limit: MAX_CLUSTERS };
+  let result: Awaited<ReturnType<typeof findDuplicateClusters>>;
+  try {
+    result = await findDuplicateClusters(options);
+  } catch (error) {
+    if (!isTooManyPairs(error)) throw error;
+    const registry = resolveRuntimeStatusRegistry((await readSettings(pmRoot)).schema);
+    options = { ...options, statuses: registry.definitions.map(({ id }) => id).filter((status) => !statusIsTerminal(status, registry)) };
+    leftOut.push("duplicates of finished items (too many items for one search)");
+    result = await findDuplicateClusters(options);
+  }
+  if (result.count >= MAX_CLUSTERS) leftOut.push(`duplicates after the first ${MAX_CLUSTERS} clusters, if there are more`);
+  return { clusters: result.clusters, leftOut };
 }
 
 /**
@@ -1853,7 +1934,8 @@ export function governanceIsEmpty(g: GovernanceSummary | undefined): boolean {
     g.duplicateClusters.length === 0 &&
     g.staleInProgress.length === 0 &&
     g.storageFindings.length === 0 &&
-    g.secretFindings.length === 0
+    g.secretFindings.length === 0 &&
+    !g.notChecked?.length
   );
 }
 
@@ -2156,6 +2238,7 @@ function renderGovernanceSections(g: GovernanceSummary | undefined, slack: boole
     for (const cluster of g.duplicateClusters) {
       lines.push(`${bullet} ${slack ? "*" : "**"}${cluster.clusterId}${slack ? "*" : "**"} — score ${cluster.maxScore} (${cluster.reason})`);
       for (const item of cluster.items) lines.push(`  ${bullet} \`${item.id}\` ${escapeLine(item.title)} (${itemState(item)})`);
+      for (const more of unnamedMembers(cluster)) lines.push(`  ${bullet} ${more}`);
       remediation(cluster.remediation);
     }
     lines.push("");
@@ -2189,6 +2272,7 @@ function renderGovernanceSections(g: GovernanceSummary | undefined, slack: boole
     }
     lines.push("");
   }
+  if (g.notChecked?.length) lines.push(`Not checked: ${escapeLine(g.notChecked.join("; "))}`, "");
   return lines;
 }
 
@@ -2200,7 +2284,7 @@ function renderGovernanceAgentPrompt(g: GovernanceSummary | undefined): string[]
   if (!g || governanceIsEmpty(g)) return [];
   const lines: string[] = ["Governance findings (act before starting new work):"];
   for (const cluster of g.duplicateClusters) {
-    const members = cluster.items.map((i) => `${i.id}:${escapeLine(i.title)}`).join(", ");
+    const members = [...cluster.items.map((i) => `${i.id}:${escapeLine(i.title)}`), ...unnamedMembers(cluster)].join(", ");
     lines.push(`- duplicate cluster ${cluster.clusterId} (score ${cluster.maxScore}, ${cluster.reason}): ${members}`);
     if (cluster.remediation) lines.push(`  - ${cluster.remediation}`);
   }
@@ -2230,6 +2314,7 @@ function renderGovernanceAgentPrompt(g: GovernanceSummary | undefined): string[]
   if (g.secretFindingsTotal > g.secretFindings.length) {
     lines.push(`- +${g.secretFindingsTotal - g.secretFindings.length} more secret finding(s) not shown`);
   }
+  for (const check of g.notChecked ?? []) lines.push(`- not checked: ${escapeLine(check)}`);
   return lines;
 }
 
@@ -2598,6 +2683,20 @@ export function readPmItems(
   return parsePmItemsOutput(result.stdout);
 }
 
+/**
+ * The client of the running pm process. It knows the item types of all packages
+ * and does not load them again, as a second pm process would. A client without
+ * the packages would leave out every item of such a type.
+ */
+function hostClient(ctx: CommandHandlerContext): PmClient {
+  return ctx.sdk?.client ?? new PmClient({ pmRoot: ctx.pm_root });
+}
+
+/** Read every item in this process. The SDK proves that the list is complete. */
+async function readWorkspaceItems(ctx: CommandHandlerContext): Promise<PmItem[]> {
+  return certifyCompleteListResult(await hostClient(ctx).listAllComplete({ includeBody: true })).items;
+}
+
 /** Narrow an `unknown` JSON value to a plain record, so receipt fields can be
  * read without `as` casts sprinkled through the caller. Arrays are excluded on
  * purpose: a JSON array is a legacy bare-rows answer, not a receipt-bearing
@@ -2733,9 +2832,9 @@ export function parsePmItemsOutput(output: string): PmItem[] {
   return certifyCompleteListResult(record).items;
 }
 
+/** The version of the pm that this package runs with. */
 function pmVersion(): string {
-  const result = spawnPm(["--version"]);
-  return result.status === 0 ? result.stdout.trim() : "unknown";
+  return (JSON.parse(readFileSync(new URL(import.meta.resolve("@unbrained/pm-cli/package.json")), "utf8")) as { version: string }).version;
 }
 
 /** Run the project-local pm CLI through Node so Windows never has to execute an npm `.cmd` shim. */
@@ -2762,14 +2861,26 @@ export function readNextOrderedIds(pmRoot: string, options: { limit?: number; as
   return parseNextOrderedIdsOutput(result.stdout);
 }
 
-/** Normalize the canonical `pm next --json` envelope into a stable, deduplicated id order. */
-export function parseNextOrderedIdsOutput(output: string): string[] {
-  let parsed: unknown;
+/** The same order from the SDK, in this process. A failure leaves the order to the evidence scorer, as above. */
+async function readNextOrder(ctx: CommandHandlerContext, options: { limit: number; assignee?: string }): Promise<string[]> {
   try {
-    parsed = JSON.parse(output);
+    return nextOrderedIds(await hostClient(ctx).next({ limit: String(Math.max(1, options.limit)), ...(options.assignee ? { assignee: options.assignee } : {}) }));
   } catch {
     return [];
   }
+}
+
+/** Normalize the canonical `pm next --json` envelope into a stable, deduplicated id order. */
+export function parseNextOrderedIdsOutput(output: string): string[] {
+  try {
+    return nextOrderedIds(JSON.parse(output));
+  } catch {
+    return [];
+  }
+}
+
+/** Read the ids of an answer of `pm next` in their order. */
+function nextOrderedIds(parsed: unknown): string[] {
   if (!parsed || typeof parsed !== "object") return [];
   const record = parsed as { recommended?: { id?: unknown } | null; ready?: unknown; held_by_others?: unknown; blocked?: unknown };
   const idOf = (entry: unknown): string | undefined => {
@@ -4680,10 +4791,8 @@ const DUPLICATE_SCAN_CONCURRENCY = 8;
  * re-sorts them, so the completion order cannot change the report. The cap exists
  * so a large workspace does not open an unbounded number of concurrent reads.
  *
- * Do not expect a large speed-up from raising the cap: the underlying scan is
- * CPU-bound, so on a 1,934-item tracker this bought ~7% wall clock but halved peak
- * memory (526MB to 268MB). See pm-cli#709 for the batch primitive that would
- * actually remove the cost.
+ * Every scan reads the whole tracker, so this is the way for projects that are too
+ * large for one search over all pairs; see {@link findDuplicateMatches}.
  */
 export async function scanCandidatesForDuplicates(
   candidates: readonly PmItem[],
@@ -4710,6 +4819,41 @@ export async function scanCandidatesForDuplicates(
   );
   await Promise.all(workers);
   return matchesByCandidate;
+}
+
+/**
+ * Compare all items in one pass and keep the pairs that hold a candidate, so a new
+ * item is still compared with every old one. The pairs and scores equal those of
+ * one search per candidate, which needs about a hundred times as long and stops at
+ * 20 matches. When pm refuses the pass (more than a million pairs), the candidates
+ * are searched one by one instead, and when it reaches its limit of clusters, as well.
+ */
+async function findDuplicateMatches(candidates: readonly PmItem[], pmRoot: string, threshold: number): Promise<Map<string, SimilarItemMatch[]>> {
+  if (candidates.length === 0) return new Map();
+  try {
+    const { clusters, count } = await findDuplicateClusters({ pmRoot, threshold, limit: MAX_CLUSTERS });
+    const matches = new Map(candidates.map(({ id }): [string, SimilarItemMatch[]] => [id, []]));
+    for (const cluster of clusters) {
+      const members = new Map(cluster.items.map((item) => [item.id, item]));
+      for (const { left_id, right_id, score, reason } of cluster.matches) {
+        matches.get(left_id)?.push({ ...members.get(right_id)!, score, reason });
+        matches.get(right_id)?.push({ ...members.get(left_id)!, score, reason });
+      }
+    }
+    if (count >= MAX_CLUSTERS) {
+      const found = await scanCandidatesForDuplicates(candidates, pmRoot, threshold);
+      for (const [id, more] of found) matches.get(id)!.push(...more);
+    }
+    return matches;
+  } catch (error) {
+    if (!isTooManyPairs(error)) throw error;
+    return scanCandidatesForDuplicates(candidates, pmRoot, threshold);
+  }
+}
+
+/** Whether pm refused a duplicate search because of the number of pairs. */
+function isTooManyPairs(error: unknown): boolean {
+  return (error as { code?: unknown }).code === "duplicate_sweep_cost_limit";
 }
 
 /**
@@ -4805,6 +4949,7 @@ export function renderTextGovernance(g: GovernanceSummary): string {
     for (const cluster of g.duplicateClusters) {
       lines.push(`  ${cluster.clusterId}  score ${cluster.maxScore}  ${cluster.reason}`);
       for (const item of cluster.items) lines.push(`    ${item.id}: ${escapeLine(item.title)} (${itemState(item)})`);
+      for (const more of unnamedMembers(cluster)) lines.push(`    ${more}`);
       if (cluster.remediation) lines.push(`    \u2192 ${cluster.remediation}`);
     }
     lines.push("");
@@ -4842,6 +4987,7 @@ export function renderTextGovernance(g: GovernanceSummary): string {
     lines.push("");
   }
   if (!any) lines.push("No governance findings.");
+  for (const check of g.notChecked ?? []) lines.push(`Not checked: ${escapeLine(check)}`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -4867,7 +5013,7 @@ async function buildCommandBrief(ctx: CommandHandlerContext, options: Record<str
   const briefDependencyOrder = readBool(options, "dependency-order", "dependencyOrder");
   const skipGovernance = readBool(options, "no-governance", "noGovernance");
   const generatedAt = new Date().toISOString();
-  const items = readPmItems(ctx.pm_root);
+  const items = await readWorkspaceItems(ctx);
   // Collect governance findings unless explicitly skipped. The scanners run
   // concurrently with no dependency on the brief's ranking, so they do not
   // block the build — but they are awaited here so the JSON/text output is
@@ -4905,7 +5051,7 @@ async function buildCommandBrief(ctx: CommandHandlerContext, options: Record<str
     mergeDecisions,
     // Keep the brief's next-work section aligned with `pm next` (companion gyi1).
     // Skipped under `--dependency-order` so the explicit prerequisite-first sort wins.
-    ...(format === "prompt" ? {} : { nextOrder: briefDependencyOrder ? undefined : readNextOrderedIds(ctx.pm_root, { limit: 200, assignee: readString(options, "assignee") }) }),
+    ...(format === "prompt" ? {} : { nextOrder: briefDependencyOrder ? undefined : await readNextOrder(ctx, { limit: 200, assignee: readString(options, "assignee") }) }),
   });
 }
 
@@ -5060,10 +5206,10 @@ function registerCommands(api: ExtensionApi): void {
         // generous window so the shown top-N is ordered from the full ready set.
         // Skipped when `--dependency-order` is requested: that flag deliberately
         // overrides the default ranking, so we avoid both the override and the
-        // extra `pm next` subprocess.
-        nextOrder: dependencyOrder ? undefined : readNextOrderedIds(ctx.pm_root, { limit: Math.max(nextCount, 200), assignee }),
+        // extra read.
+        nextOrder: dependencyOrder ? undefined : await readNextOrder(ctx, { limit: Math.max(nextCount, 200), assignee }),
       };
-      const allItems = readPmItems(ctx.pm_root);
+      const allItems = await readWorkspaceItems(ctx);
       const explain = readBool(options, "explain");
       const confidence = readBool(options, "confidence");
       const explained = explain ? explainNextItems(allItems, nextOptions) : [];
@@ -5096,7 +5242,7 @@ function registerCommands(api: ExtensionApi): void {
       const options = readCommandOptions(ctx);
       const format = readCompactFormat(ctx, options);
       const staleDays = readNonNegativeInt(options, ["days"], 7);
-      const stale = detectStaleContext(readPmItems(ctx.pm_root), {
+      const stale = detectStaleContext(await readWorkspaceItems(ctx), {
         statusRegistry: await readStatusRegistry(ctx.pm_root),
         staleDays,
         generatedAt: new Date().toISOString(),
@@ -5122,7 +5268,7 @@ function registerCommands(api: ExtensionApi): void {
     async run(ctx: CommandHandlerContext) {
       const options = readCommandOptions(ctx);
       const format = readCompactFormat(ctx, options);
-      const momentum = summarizeMomentum(readPmItems(ctx.pm_root), {
+      const momentum = summarizeMomentum(await readWorkspaceItems(ctx), {
         statusRegistry: await readStatusRegistry(ctx.pm_root),
         completedDays: readInt(options, ["days"], 7),
         generatedAt: new Date().toISOString(),
@@ -5167,7 +5313,7 @@ function registerCommands(api: ExtensionApi): void {
       const tokenBudget = readCommandTokenBudget(options, 4000);
       const workspace = ctx.pm_root ?? ".agents/pm";
       const entries = readActivitySince(workspace, { from: checkpoint, to: until, author, limit });
-      const items = readPmItems(workspace);
+      const items = await readWorkspaceItems(ctx);
       const itemsById = new Map<string, PmItem>();
       for (const item of items) itemsById.set(item.id, item);
       const summary = buildDelta(entries, itemsById, {
@@ -5347,25 +5493,10 @@ function registerCommands(api: ExtensionApi): void {
       const since = sinceRaw ? parseSinceTimestamp(sinceRaw) : undefined;
 
       const workspace = ctx.pm_root ?? ".agents/pm";
-      const items = readPmItems(workspace);
+      const items = await readWorkspaceItems(ctx);
       const candidates = selectDuplicateCandidates(items, { statuses, since });
-      // `findSimilarItems` is the shared SDK primitive `pm create` advisory mode uses,
-      // so `brief duplicates` agrees exactly with create-time duplicate reports.
-      // Each candidate excludes itself so an item never matches itself.
-      //
-      // The scans run with BOUNDED CONCURRENCY rather than one after another. Each
-      // scan is an independent read and the results are collapsed into pairs and
-      // re-sorted afterwards, so completion order cannot affect the output.
-      //
-      // Measured honestly on a real 1,934-item tracker: 39.1s/526MB sequential vs
-      // 36.3s/268MB concurrent. The wall-clock gain is modest (~7%) because
-      // `findSimilarItems` is CPU-bound — it tokenizes and scores in-process — and
-      // concurrency cannot parallelize CPU work on a single-threaded event loop. The
-      // real win is peak memory, roughly halved, because scan results are collapsed
-      // as they arrive instead of N full result sets piling up. Removing the
-      // remaining cost needs an SDK-side batch primitive (filed upstream as
-      // pm-cli#709); `--since` remains the mitigation that actually matters.
-      const matchesByCandidate = await scanCandidatesForDuplicates(candidates, workspace, threshold);
+      // The SDK scores a pair the same way as the advisory of `pm create`, so both agree.
+      const matchesByCandidate = await findDuplicateMatches(candidates, workspace, threshold);
       const summary = buildDuplicateSweep(items, matchesByCandidate, {
         statusRegistry: await readStatusRegistry(ctx.pm_root),
         threshold, limit, statuses, since, generatedAt: new Date().toISOString(), candidates,
@@ -5392,7 +5523,7 @@ function registerCommands(api: ExtensionApi): void {
       const { options, format, threshold } = readGovernanceOptions(ctx);
       const staleHours = readNonNegativeInt(options, ["stale-hours", "staleHours"], 72);
       const workspace = ctx.pm_root ?? ".agents/pm";
-      const items = readPmItems(workspace);
+      const items = await readWorkspaceItems(ctx);
       const summary = await collectGovernanceSignals(items, {
         threshold,
         staleHours,

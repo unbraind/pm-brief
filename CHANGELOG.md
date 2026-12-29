@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- pm brief is slow in a large project and hides a check that did not run ([pm-brief-large-projects](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-large-projects.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 4 updates ([#330](https://github.com/unbraind/pm-brief/pull/330))
+
 ## 2026.12.28 - 2026-12-28
 
 ### Fixed

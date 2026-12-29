@@ -1,0 +1,29 @@
+id: pm-brief-large-projects
+title: pm brief is slow in a large project and hides a check that did not run
+description: "pm brief started pm up to three more times, each of which loaded all packages again, and checked every text of every item for secrets one by one: 9 seconds with 300 items, 24 seconds with 2,400. pm refuses a duplicate search with more than a million pairs; the brief hid that and showed zero duplicates. One large duplicate cluster could fill the whole answer with its members and a command of 66 parts."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-28T22:54:09.165Z"
+updated_at: "2026-12-29T00:15:10.061Z"
+closed_at: "2026-12-28T23:38:40.507Z"
+completed_at: "2026-12-28T23:38:40.507Z"
+author: claude-orchestrator
+estimated_minutes: 180
+acceptance_criteria: "All brief commands read through the client of the running pm; items whose type comes from another package stay visible; an item is checked for secrets as one text first, with the same findings; the brief names every check that did not run or covered a part; a cluster names at most five members and the total"
+repro_steps: "Run pm brief --json in a project with 2,400 items and 22 packages"
+resolution: "All brief commands use the client of the running pm, which knows the item types of all packages. An item is checked for secrets as one text with its field names first, and text by text only on a finding. When pm refuses the duplicate search, the brief compares the unfinished items and says so in notChecked. A cluster names its five oldest members and the total. brief duplicates compares all items in one pass and falls back to one search per candidate."
+expected_result: "An answer in the time of about two pm list calls, that says when the duplicate search covered only a part"
+actual_result: "300 items: 9 to 2.4 seconds, 1.5 times pm list. 2,400 items: 21 to 28 seconds before, 7 to 9 after, 3 to 4 times pm list; the rest is the governance scan of pm, without it 1.2 times. brief duplicates with 300 items: 10 to 2 seconds with the same pairs. 673 tests pass, coverage 100 percent."
+comments[1]{created_at,author,text}:
+  "2026-12-29T00:15:10.060Z",claude-orchestrator,"Review of the pull request found five gaps, all repaired: the quick secret check now also covers names, numbers and names further up, compared with the SDK on 180,000 random items without a miss; the SDK returns 100 clusters by default and 1,000 at most without saying so, now 1,000 are requested and reaching that is reported; members without a date sort last; a filter that leaves no item starts no search; the note says that duplicates of finished items were left out."
+files[4]{path,scope}:
+  index.ts,project
+  README.md,project
+  test/brief.test.ts,project
+  test/large-projects.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/large-projects.test.ts,project,claude-orchestrator,"2026-12-28T23:38:39.431Z",local_mutation,fix/large-projects
+close_reason: pm brief reads through the running pm and names checks that did not run
+body: ""
