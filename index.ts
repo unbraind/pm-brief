@@ -1712,24 +1712,33 @@ function isSecretName(name: string): boolean {
 }
 
 /**
- * Write a value as lines: every name, because it can be a secret itself, and every
- * text and number, once more behind each name above it that makes it a secret.
+ * Collect every name, text and number of a value.
+ *
+ * @returns Whether a name such as `password` is among them. The texts below it
+ * have rules of their own, so they need the full scan.
  */
-function secretLines(value: unknown, names: readonly string[] = []): string[] {
+function collectTexts(value: unknown, texts: string[]): boolean {
   if (value === null || typeof value !== "object") {
-    return [String(value), ...names.map((name) => `${JSON.stringify(name)}: ${JSON.stringify(String(value))}`)];
+    texts.push(String(value));
+    return false;
   }
-  if (Array.isArray(value)) return value.flatMap((entry) => secretLines(entry, names));
-  return Object.entries(value).flatMap(([name, entry]) => [name, ...secretLines(entry, isSecretName(name) ? [...names, name] : names)]);
+  if (Array.isArray(value)) return value.some((entry) => collectTexts(entry, texts));
+  return Object.entries(value).some(([name, entry]) => {
+    texts.push(name);
+    return isSecretName(name) || collectTexts(entry, texts);
+  });
 }
 
 /**
  * Find the credentials in an item with the shared SDK scanner. The scanner takes
  * about 15 times as long for an object as for the same content in one text, and
- * most items have no finding, so only an item with one is read field by field.
+ * most items have no finding. So only an item with a finding in its joined texts,
+ * or with a field such as `password`, is read field by field.
  */
 export function findItemSecrets(item: object): SecretGuardFinding[] {
-  return scanMutationSecrets(secretLines(item).join("\n")).length === 0 ? [] : scanMutationSecrets(item);
+  const texts: string[] = [];
+  const needsFullScan = collectTexts(item, texts) || scanMutationSecrets(texts.join("\n")).length > 0;
+  return needsFullScan ? scanMutationSecrets(item) : [];
 }
 
 /**
@@ -1899,7 +1908,7 @@ async function findClusters(pmRoot: string, threshold: number): Promise<{ cluste
     leftOut.push("duplicates of finished items (too many items for one search)");
     result = await findDuplicateClusters(options);
   }
-  if (result.count >= MAX_CLUSTERS) leftOut.push(`duplicates after the first ${MAX_CLUSTERS} clusters`);
+  if (result.count >= MAX_CLUSTERS) leftOut.push(`duplicates after the first ${MAX_CLUSTERS} clusters, if there are more`);
   return { clusters: result.clusters, leftOut };
 }
 
@@ -4816,14 +4825,13 @@ export async function scanCandidatesForDuplicates(
  * Compare all items in one pass and keep the pairs that hold a candidate, so a new
  * item is still compared with every old one. The pairs and scores equal those of
  * one search per candidate, which needs about a hundred times as long and stops at
- * 20 matches. Only when pm refuses the pass (more than a million pairs) or reaches
- * its limit of clusters, the candidates are searched one by one.
+ * 20 matches. When pm refuses the pass (more than a million pairs), the candidates
+ * are searched one by one instead, and when it reaches its limit of clusters, as well.
  */
 async function findDuplicateMatches(candidates: readonly PmItem[], pmRoot: string, threshold: number): Promise<Map<string, SimilarItemMatch[]>> {
   if (candidates.length === 0) return new Map();
   try {
     const { clusters, count } = await findDuplicateClusters({ pmRoot, threshold, limit: MAX_CLUSTERS });
-    if (count >= MAX_CLUSTERS) return await scanCandidatesForDuplicates(candidates, pmRoot, threshold);
     const matches = new Map(candidates.map(({ id }): [string, SimilarItemMatch[]] => [id, []]));
     for (const cluster of clusters) {
       const members = new Map(cluster.items.map((item) => [item.id, item]));
@@ -4831,6 +4839,10 @@ async function findDuplicateMatches(candidates: readonly PmItem[], pmRoot: strin
         matches.get(left_id)?.push({ ...members.get(right_id)!, score, reason });
         matches.get(right_id)?.push({ ...members.get(left_id)!, score, reason });
       }
+    }
+    if (count >= MAX_CLUSTERS) {
+      const found = await scanCandidatesForDuplicates(candidates, pmRoot, threshold);
+      for (const [id, more] of found) matches.get(id)!.push(...more);
     }
     return matches;
   } catch (error) {

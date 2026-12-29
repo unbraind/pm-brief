@@ -113,7 +113,7 @@ test("the secret check sees names, lists and nested texts, and reports the field
 test("the quick secret check finds an item exactly when the full scan of the SDK does", () => {
   const value = "a1B2c3D4e5F6g7H8i9J0";
   const token = `ghp_${"a1B2".repeat(9)}`;
-  const names = ["title", "password", "api_key", "note", token, "tags", "0"];
+  const names = ["title", "password", "api_key", "dbPassword", "private_key", "sessionToken", "note", token, "tags", "0", "body", "text"];
   const values = [value, token, `first\n${token}`, `say "token": "${value}"`, "plain words", "", 1234567890123, 7, true, null, [], {}];
   let seed = 11;
   const pick = <T,>(list: readonly T[]): T => list[(seed = (seed * 48_271) % 2_147_483_647) % list.length]!;
@@ -190,12 +190,13 @@ test("the duplicate search compares a filtered item with every other one, in a s
 });
 
 test("more clusters than the SDK returns hide no pair of a filtered item, and the brief says that it stopped", async (t) => {
-  const { pmRoot } = await fillWorkspace(t, 2_010, (index) => `Word${index >> 1} text${index >> 1}`, (index) => index < 2_006);
+  const { pmRoot } = await fillWorkspace(t, 2_034, (index) => index < 25 ? "Repair the watering can" : `Word${index >> 1} text${index >> 1}`, (index) => index > 0 && index < 2_030);
   const report = JSON.parse(await runBrief(pmRoot, "brief duplicates", { format: "json", status: "open" })) as DuplicateSweepSummary;
-  assert.deepEqual([report.scanned, report.total], [5, 2]);
+  // The first cluster has 24 pairs with the open item; a search for one item stops at 20.
+  assert.deepEqual([report.scanned, report.total], [6, 26]);
   const { duplicateClustersTotal, notChecked } = await collectGovernanceSignals([], { pmRoot });
   assert.equal(duplicateClustersTotal, 1_000);
-  assert.deepEqual(notChecked, ["duplicates after the first 1000 clusters"]);
+  assert.deepEqual(notChecked, ["duplicates after the first 1000 clusters, if there are more"]);
 });
 
 test("a filter that leaves no item starts no search", async (t) => {
