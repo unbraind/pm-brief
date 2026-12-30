@@ -2,7 +2,7 @@ import { nativeWorkspace } from "./support/native-workspace.ts";
 import { assertFixtureCommand, initGitFixture, installSilentGit, seedGitFixture } from "./support/git-fixture.ts";
 import { activateBrief, INSTALLED_PM_BIN } from "./support/brief-activation.ts";
 import assert from "node:assert/strict";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -995,28 +995,28 @@ describe("brief diverge command covers default refs, text/slack, unrelated histo
   });
 });
 
-test("failed pm JSON parsing preserves the reason and redacts URL userinfo", () => {
-  const credential = "u:p";
-  assert.throws(
-    () => parsePmItemsOutput(`https://${credential}@x`),
-    (error: unknown) => error instanceof CommandError &&
-      error.message.includes('Unexpected token') &&
-      error.message.includes('https://[redacted]@x') &&
-      !error.message.includes(credential),
-  );
-
-  const nonError = { toString() { throw "fixture conversion failed"; } };
-  assert.throws(() => parseActivitySinceOutput(nonError as unknown as string), {
-    message: "Unable to parse pm activity JSON: fixture conversion failed",
-  });
+test("failed pm JSON parsing gives the reason and quotes no part of an address", () => {
+  for (const [output, message] of [
+    ["https://u:p@x", "Unexpected token 'h', the output is not valid JSON"],
+    ["https://user:a-long-password@host.example/path", "Unexpected token 'h', the output is not valid JSON"],
+    ['[1, https://user:a-long-password@host.example/path]', "Unexpected token 'h', the output is not valid JSON"],
+    ["Error: no tracker here", "Unexpected token 'E', \"Error: no \"... is not valid JSON"],
+  ] as const) {
+    assert.throws(() => parsePmItemsOutput(output), { message: `Unable to parse pm item JSON: ${message}` });
+    assert.throws(() => parseActivitySinceOutput(output), { message: `Unable to parse pm activity JSON: ${message}` });
+  }
 });
 
 test("activity retains the real pm refusal and its refresh command reapplies the author filter", async (t) => {
   const { pmRoot, client } = await nativeWorkspace(t, "brief-activity-diagnostic-", "activity");
   assert.throws(() => readActivitySince(pmRoot, { from: "invalid" }), /Invalid --from value/);
+  for (const [address, shown] of [["ssh://me:pass@host.example", "ssh://[redacted]@host.example"], ["postgres://me:it's@host.example", "postgres://[redacted]@host.example"]] as const) {
+    assert.throws(() => readActivitySince(pmRoot, { from: address }), (error: unknown) =>
+      error instanceof CommandError && error.message.includes(shown) && !error.message.includes(address));
+  }
 
   const kept = await client.create({ type: "Task", title: "Kept event" });
-  const excluded = await client.create({ type: "Task", title: "Excluded event", author: "other" });
+  const excluded = await client.create({ type: "Task", title: "Excluded event", author: "Mary O'Neil" });
   const { commands } = await activateBrief();
   const result = await runRegisteredCommandForTest(commands, {
     command: "brief since", args: ["1d"], pmRoot,
@@ -1024,6 +1024,13 @@ test("activity retains the real pm refusal and its refresh command reapplies the
   });
   const { output, items } = result.result as { output: string; items: Array<{ id: string; title: string }> };
   assert.match(output, /^Refresh: pm brief since 1d --by fixture$/m);
+  const spaced = await runRegisteredCommandForTest(commands, {
+    command: "brief since", args: ["1d"], pmRoot,
+    options: { by: "Mary O'Neil", format: "text" }, global: { json: false },
+  });
+  const refresh = /^Refresh: (.+)$/m.exec((spaced.result as { output: string }).output)?.[1] ?? "";
+  const words = execFileSync("sh", ["-c", `for word in ${refresh}; do printf '%s\\n' "$word"; done`], { encoding: "utf8" });
+  assert.deepEqual(words.trimEnd().split("\n"), ["pm", "brief", "since", "1d", "--by", "Mary O'Neil"]);
   assert.equal(items.find(item => item.id === kept.item.id)?.title, "Kept event");
   assert.equal(items.some(item => item.id === excluded.item.id), false);
 });

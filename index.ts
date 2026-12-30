@@ -2832,9 +2832,9 @@ function pmVersion(): string {
   return (JSON.parse(readFileSync(new URL(import.meta.resolve("@unbrained/pm-cli/package.json")), "utf8")) as { version: string }).version;
 }
 
-/** Mask URL userinfo that may be quoted verbatim in a parser or subprocess diagnostic. */
+/** Mask the user and password of an address of any scheme that a diagnostic quotes. */
 function redactDiagnostic(message: string): string {
-  return message.replace(/(\b(?:https?|wss?|ftp):\/\/)[^@/?#\s"'<>]+@/giu, "$1[redacted]@");
+  return message.replace(/\b([a-z][a-z\d+.-]*:\/\/)[^@/?#\s"<>]+@/giu, "$1[redacted]@");
 }
 
 /** Preserve the CLI diagnostic or report why its process could not provide one. */
@@ -2842,13 +2842,18 @@ function pmProcessError(result: SpawnSyncReturns<string>, fallback: string): Com
   return new CommandError(redactDiagnostic(result.stderr?.trim() || result.error?.message || fallback));
 }
 
-/** Parse either raw pm JSON stream while preserving the original failure reason. */
+/**
+ * Parse either raw pm JSON stream and say why it failed.
+ *
+ * The parser quotes the first characters around the error and can cut an address before its `@`. A quote with an
+ * address is therefore left out as a whole; the reason and every other quote stay.
+ */
 function parsePmJson(output: string, subject: "item" | "activity"): unknown {
   try {
     return JSON.parse(output);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new CommandError(`Unable to parse pm ${subject} JSON: ${redactDiagnostic(detail)}`);
+    const detail = (error as SyntaxError).message.replace(/(?:\.{3})?"[^]*:\/\/[^]*"(?:\.{3})?/u, "the output");
+    throw new CommandError(`Unable to parse pm ${subject} JSON: ${detail}`);
   }
 }
 
@@ -3379,7 +3384,7 @@ function deltaRefreshCommand(summary: DeltaSummary): string {
   const parts = ["pm", "brief", "since", summary.since];
   if (summary.until) parts.push("--until", summary.until);
   if (summary.author) parts.push("--by", summary.author);
-  return parts.join(" ");
+  return parts.map((part) => /^[\w.:+@%/=-]+$/u.test(part) ? part : `'${part.replaceAll("'", "'\\''")}'`).join(" ");
 }
 
 /**
