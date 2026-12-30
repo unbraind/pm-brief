@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026.12.30 - 2026-12-30
 
 ### Fixed
 
 - Items with a status of the project's own are reported as unreadable files ([pm-brief-own-schema-storage-check](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-own-schema-storage-check.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 3 updates ([#335](https://github.com/unbraind/pm-brief/pull/335))
 
 ## 2026.12.29 - 2026-12-29
 
