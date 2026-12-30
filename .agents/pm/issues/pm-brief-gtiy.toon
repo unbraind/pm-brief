@@ -6,7 +6,7 @@ status: open
 priority: 1
 tags: []
 created_at: "2026-07-26T13:52:29.218Z"
-updated_at: "2026-10-23T15:28:30.155Z"
+updated_at: "2026-12-30T23:01:23.974Z"
 author: codex
 estimated_minutes: 720
 acceptance_criteria: "A deterministic coverage command reports 100% lines, branches, functions, and statements for all source files; release:check fails when any source coverage dimension drops below 100%; Tests exercise observable behavior and real failure paths without coverage-only branches, mocks that bypass production behavior, ignore pragmas, or generated-code inflation; Coverage execution uses the project-local latest pm CLI and is stable in npm and bun workflows"
@@ -14,15 +14,29 @@ risk: high
 severity: high
 actual_result: "The exact tree passes the full suite with 100.00% lines, 97.85% branches and 100.00% functions. The gate enforces those three from V8 LCOV; statements are NOT measured, because LCOV DA records are line data and deriving statements from them was rejected in review. Real statement coverage needs c8 (companion pm-cli-website-m3by). The remaining 2.15% of branches keeps this item open."
 component: testing
-dependencies[1]{id,kind,created_at,author}:
-  pm-brief-q325,related,"2026-07-26T13:52:29.218Z",codex
-comments[6]{created_at,author,text}:
+dependencies[2]:
+  - id: pm-brief-q325
+    kind: related
+    created_at: "2026-07-26T13:52:29.218Z"
+    author: codex
+  - id: pm-brief-szeh
+    kind: related
+    created_at: "2026-12-30T22:49:11.367Z"
+    author: codex-agent
+    source_kind: "cli:update:dep"
+    author_source: detected
+comments[11]{created_at,author,text}:
   "2026-09-18T03:49:34.658Z",pi-agent,"Baseline before 100% coverage push (npm run coverage, TZ=UTC): index.ts lines 99.96 / branches 91.96 / functions 100.00. Uncovered lines: 1277-1278 (collectPendingMergeDecisions catch). Gate in package.json is still 91/76/95. Raising to 100/100/100 after behavioural tests cover remaining branches."
   "2026-09-18T05:03:15.500Z",pi-agent,"Coverage implementation complete: behavioral tests in test/coverage-gaps.test.ts use the real pm CLI, real git repositories/processes, SDK governance/merge readers, registered commands, and renderer ownership. index.ts now reports 100.00% lines, 100.00% branches, and 100.00% functions across 336 passing tests. Invariant-based dead fallbacks were removed only where the SDK/host contract makes them unreachable; adapter and failure contracts remain tested. Package thresholds are now 100/100/100."
   "2026-09-18T05:08:46.613Z",pi-agent,"Release gates passed: npm run release:check completed typecheck, workflow verification, build, docstring gate, 100/100/100 coverage (336 tests), production audit (0 vulnerabilities), pack dry-run, packed acceptance, changelog check, and publish-attestation verification."
   "2026-09-18T05:24:46.732Z",pi-agent,"PM-linked test execution note: direct npm run release:check passed. The linked-test runner's sandboxed rerun failed only in scripts/accept-packed.ts because its temporary working directory inherited an ancestor tracker and pm init refused the implicit ancestor without --force (infra collision, not a package assertion). npm run lint and npm run jscpd were checked with --if-present; neither script is declared."
   "2026-09-18T06:19:01.866Z",pi-agent,"Review correction: removed the DA-record statement gate because LCOV DA records are line data, not an independent statement metric. The PM item remains open for genuine 100/100/100/100 coverage; real statement coverage requires c8 with --all, which pm-vcs uses as the fleet reference."
   "2026-10-23T15:28:09.143Z",codex-agent,"STALE-CLAIM: audited main 7172186062a0398ffe585a593f7636a84b847671; no open PR or recently pushed live branch references this record. Inspected: package.json, scripts/coverage-gate.ts. Remaining: Current branches floor remains below 100 and the gate uses native line/branch/function reporting without independent statement proof. Finish genuine all-source four-axis 100 percent acceptance. Release historical contention and retain real work as open; no delivery/cancellation is claimed."
+  "2026-12-30T22:19:24.537Z",codex-agent,"Audit the 39 raw coverage gaps against their callers and SDK contracts. Preserve reachable behavior, add focused real-tracker regressions, and verify those tests with behavioral mutations before the final raw measurement."
+  "2026-12-30T22:27:04.946Z",codex-agent,"The pinned SDK and compatibility floor both normalize legacy merge preferences. The tracker context supplies pm_root, blocker projection produces only blocked_by, and ranked items and momentum helpers already receive the inputs their removed defaults tried to reconstruct. Added focused checks for native handoff commands, legacy receipt paths, advisory failures, chronological output, history budgets, Git diagnostics and the real activity refusal. A synthetic credential reproduced URL userinfo in a malformed JSON diagnostic. Refresh commands now preserve the author filter through --by."
+  "2026-12-30T22:30:52.038Z",codex-agent,"All 24 behavioral mutations failed their targeted tests, and restored code passed. Checks removed dispatch for repair and renewal, the unexpected handoff remedy, SDK fallback, URL redaction, non-Error parsing, pm stderr/spawn/silent diagnostics, matching legacy quotes, stale and secret advisory guards, the history cap, timestamp comparison arms, refresh filtering, and Git default-base, terminated-process and driver-config handling."
+  "2026-12-30T22:49:17.942Z",codex-agent,"The first raw run passed the merged gate with 688 tests and cleared every listed range. It found 13 additional ranges in action, alternatives, disclosure, follow-through and handoff. Removed unreachable child sampling and duplicate key branches, source previews now use host-registered item types, and added real SDK checks for policy collisions, lease refusal and retry, stored legacy records, forged renewal targets, and safe dispatch diagnostics. Each of the 10 additional behavioral mutations failed its focused test."
+  "2026-12-30T23:01:20.554Z",codex-agent,"The final companion measurement returned gate=0 and 11 files, 0 gaps, with 338 raw profiles and 693 passing tests. Aggregate V8 gate was 100.00% lines, 99.60% branches and 100.00% functions at unchanged thresholds. Test typecheck, lint, docstrings, duplication and linked native tests passed. Follow-up pm-brief-szeh tracks the reproduced owned-item stale advisory."
 notes[19]{created_at,author,text}:
   "2026-07-26T13:52:41.808Z",codex,"Baseline measured 2026-07-26 with Node built-in coverage against the latest project-local pm CLI: dist/index.js 82.84% lines, 74.67% branches, 92.19% functions. The aggregate report is lower because it also observes a temporary installed extension copy; the source file row is the actionable baseline."
   "2026-07-26T14:13:07.264Z",codex,"Workflow-level acceptance evidence is now linked in addition to the reporting-only coverage baseline. This Issue remains open until release:check itself enforces all four 100% thresholds; a passing current release:check is not evidence that the acceptance criteria are met."
@@ -43,14 +57,18 @@ notes[19]{created_at,author,text}:
   "2026-08-21T07:02:51.235Z",codex,"Review-hardened exact-tree release gate on 2026-08-21 passes 270 tests with 5076/5076 lines, 1519/1649 branches (92.12%), and 301/301 functions. The new packed npm/Bun/minimum-host acceptance script is separately docstring-gated but is not counted as production source by the existing LCOV scope. Exact branch and independent statement coverage remain open."
   "2026-09-18T05:53:49.035Z",pi-agent,"Restored index.ts from main after review rejected branch-removal and test-only export changes. Isolated real pm fixtures replace live closed-item and default-base assumptions. npm run coverage passes with 333 tests and reports 100.00% lines, 97.85% branches, 100.00% functions, and 100.00% statement records. The remaining branch gap is not hidden; the item stays in progress."
   "2026-09-18T06:03:35.164Z",pi-agent,"Final npm run release:check passes all package gates on commit 4302a10, including typecheck, workflow verification, build, docstring gate, coverage, audit, packaging, packed acceptance, changelog validation, and publish-attestation verification. GitHub test, CodeQL, Windows audit, Semgrep, Hound, and CodeRabbit checks are green; Greptile correctly remains failing because the honest branch result is 97.85%, and the issue remains in progress."
-files[6]{path,scope,note}:
+files[10]{path,scope,note}:
+  action.ts,project,Native type registry and complete child projection
+  alternatives.ts,project,Stable key ordering and diagnostic coverage
+  handoff.ts,project,Legacy coverage and native renewal lease handling
   index.ts,project,Source coverage target
   package.json,project,100 percent coverage thresholds
   scripts/coverage-gate.ts,project,"Enforces lines, branches and functions from Node's V8 LCOV. It does not measure statements (DA records are line data); real statement coverage needs c8, tracked fleet-wide as companion pm-cli-website-m3by."
   test/brief.test.ts,project,Coverage test expansion
   test/coverage-gaps.test.ts,project,real CLI and git behavioral coverage
+  test/handoff-repair.test.ts,project,"Native repair and renewal command dispatch, typed refusals, and durable receiver change"
   test/renderer-ownership.test.ts,project,host renderer ownership coverage
-tests[7]:
+tests[9]:
   - command: "bun install --no-save && bun run release:check"
     path: .github/workflows/ci.yml
     scope: project
@@ -97,4 +115,20 @@ tests[7]:
       created_at: "2026-09-18T06:03:35.164Z"
       source_kind: local_mutation
       source_ref: test/cover-pm-brief-to-full-coverage
+  - command: node --test --test-concurrency=2 test/coverage-gaps.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-30T22:28:29.611Z"
+      source_kind: local_mutation
+      source_ref: test/hidden-coverage-gaps
+  - command: node --test --test-concurrency=2 test/handoff-repair.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-30T22:28:31.798Z"
+      source_kind: local_mutation
+      source_ref: test/hidden-coverage-gaps
+docs[1]{path,scope,note}:
+  README.md,project,Use the history author filter when reproducing a delta
 body: "2026-08-07 compatibility-boundary tranche: upgraded both runtime and development @unbrained/pm-cli ranges/lock resolution from 2026.8.6 to latest 2026.8.7; added behavior-driven coverage for current/legacy pm item, next, compact-activity, and full-activity envelopes; malformed-row rejection; sparse/default fields; clamped limits; stable chronological ties; legacy relationship target keys; and evidence-link object shapes. Fresh project-local evidence: npm test 192/192 pass; npm run coverage reports index.ts 100.00% lines, 88.14% branches, 100.00% functions (up from fresh 86.06% branch baseline, no ignore pragmas or coverage exemptions). Exact 100/100/100/100 and executable scripts/coverage-gate.ts inclusion remain open; do not close or publish.\n\nRelease-gate follow-up: NPM_CONFIG_USERCONFIG=/dev/null npm run release:check passed end to end with 192/192 tests, 100.00% lines, 88.07% branches, 100.00% functions, zero production vulnerabilities, successful package dry-run, and current changelog. The standalone coverage run reported 88.14%; record the conservative repeat-run value 88.07% because Node V8 branch accounting varies slightly with exercised integration-process paths. Exact coverage remains open.\n\nBun parity follow-up: bun 1.3.5 install and bun run release:check passed with the same 192/192 tests, 100.00/88.07/100.00 line/branch/function report, zero production vulnerabilities, package dry-run, and changelog check. Removed the redundant devDependency copy of @unbrained/pm-cli so Bun no longer warns about duplicate dependency declarations; the runtime dependency remains ^2026.8.7. Latest pm merge install also added non-merge protection plus managed JSON merging for .agents/pm/extensions paths.\n\nPR #59 Sourcery review follow-up at db464e0: implemented explicit file-evidence cap behavior, mixed items/results envelope precedence with valid-row order preservation, and mid-range compact-activity truncation/order; rejected the proposed array-valued recommended shape because pm next contract uses a single recommended object and existing tests already cover recommended -> ready -> blocked ordering and cross-bucket deduplication. npm test now passes 193/193.\n\nPR #59 CodeRabbit exact-head follow-up: added 101 valid activity rows and asserted a requested limit of 1000 is clamped to exactly 100, closing the remaining upper-bound gap. Targeted Node test passes; CodeRabbit's dependency-narrative finding was already addressed by the append-only correction recorded at ef21bff."

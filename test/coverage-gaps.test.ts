@@ -1,8 +1,9 @@
+import { nativeWorkspace } from "./support/native-workspace.ts";
 import { assertFixtureCommand, initGitFixture, installSilentGit, seedGitFixture } from "./support/git-fixture.ts";
 import { activateBrief, INSTALLED_PM_BIN } from "./support/brief-activation.ts";
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,9 +27,11 @@ import {
   listChangedPaths,
   mergeBase,
   parseActivitySinceOutput,
+  parsePmItemsOutput,
   readActivitySince,
   readBlob,
   readPmItems,
+  renderBrief,
   renderMarkdownBrief,
   renderMarkdownDelta,
   renderMarkdownDivergence,
@@ -41,6 +44,7 @@ import {
   resolveRepoRoot,
   scanHistoryJsonl,
   summarizeMomentum,
+  type AgentBrief,
   type DeltaActivityEntry,
   type DeltaItemChange,
   type DeltaSummary,
@@ -950,9 +954,199 @@ describe("brief diverge command covers default refs, text/slack, unrelated histo
       };
       assert.equal(summary.unrelatedHistories, true);
       assert.equal(typeof summary.verdict, "string");
+      git(["config", "merge.pm-history.driver", "history-driver"]);
+      git(["config", "merge.pm-item-toon.driver", "   "]);
+      const runDiverge = async () => (await runRegisteredCommandForTest(commands, {
+        command: "brief diverge", options: { format: "json", head: "other" },
+        global: { json: false }, pmRoot: pmPath,
+      })).result as { base: string; fence: { driversConfigured: boolean } };
+      const blank = await runDiverge();
+      assert.equal(blank.base, "main");
+      assert.equal(blank.fence.driversConfigured, false);
+      git(["config", "--unset", "merge.pm-item-toon.driver"]);
+      assert.equal((await runDiverge()).fence.driversConfigured, false);
+      if (process.platform !== "win32") {
+        const previousPath = process.env.PATH;
+        const bin = join(tmpDir, "bin");
+        await mkdir(bin);
+        // A failed Git process can leave partial stdout. Keep the other Git reads real.
+        await writeFile(join(bin, "git"), [
+          "#!/bin/sh",
+          'if [ "$1 $2 $3" = "config --get merge.pm-item-toon.driver" ]; then',
+          '  echo "partial driver command"',
+          "  exit 2",
+          "fi",
+          'PATH="$BRIEF_ORIGINAL_GIT_PATH" exec git "$@"',
+        ].join("\n"), { mode: 0o755 });
+        process.env.BRIEF_ORIGINAL_GIT_PATH = previousPath ?? "";
+        process.env.PATH = `${bin}:${previousPath ?? ""}`;
+        try {
+          assert.equal((await runDiverge()).fence.driversConfigured, false);
+        } finally {
+          delete process.env.BRIEF_ORIGINAL_GIT_PATH;
+          if (previousPath === undefined) delete process.env.PATH;
+          else process.env.PATH = previousPath;
+        }
+      }
     } finally {
       process.chdir(previousCwd);
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+});
+
+test("failed pm JSON parsing preserves the reason and redacts URL userinfo", () => {
+  const credential = "u:p";
+  assert.throws(
+    () => parsePmItemsOutput(`https://${credential}@x`),
+    (error: unknown) => error instanceof CommandError &&
+      error.message.includes('Unexpected token') &&
+      error.message.includes('https://[redacted]@x') &&
+      !error.message.includes(credential),
+  );
+
+  const nonError = { toString() { throw "fixture conversion failed"; } };
+  assert.throws(() => parseActivitySinceOutput(nonError as unknown as string), {
+    message: "Unable to parse pm activity JSON: fixture conversion failed",
+  });
+});
+
+test("activity retains the real pm refusal and its refresh command reapplies the author filter", async (t) => {
+  const { pmRoot, client } = await nativeWorkspace(t, "brief-activity-diagnostic-", "activity");
+  assert.throws(() => readActivitySince(pmRoot, { from: "invalid" }), /Invalid --from value/);
+
+  const kept = await client.create({ type: "Task", title: "Kept event" });
+  const excluded = await client.create({ type: "Task", title: "Excluded event", author: "other" });
+  const { commands } = await activateBrief();
+  const result = await runRegisteredCommandForTest(commands, {
+    command: "brief since", args: ["1d"], pmRoot,
+    options: { by: "fixture", format: "text" }, global: { json: false },
+  });
+  const { output, items } = result.result as { output: string; items: Array<{ id: string; title: string }> };
+  assert.match(output, /^Refresh: pm brief since 1d --by fixture$/m);
+  assert.equal(items.find(item => item.id === kept.item.id)?.title, "Kept event");
+  assert.equal(items.some(item => item.id === excluded.item.id), false);
+});
+
+test("brief command can use its local SDK client when a caller omits the host binding", async (t) => {
+  const { pmRoot, client } = await nativeWorkspace(t, "brief-no-host-sdk-", "fallback");
+  await client.create({ type: "Task", title: "From the fallback tracker" });
+  const { commands } = await activateBrief();
+  const command = commands.handlers.find(handler => handler.command === "brief next");
+  assert.ok(command);
+  const result = await command.run({
+    command: "brief next", args: [], options: {}, global: {}, pm_root: pmRoot,
+  }) as { next: Array<{ title: string }> };
+  assert.deepEqual(result.next.map(item => item.title), ["From the fallback tracker"]);
+});
+
+test("legacy merge paths lose their wrapping quotes and retain their requested side", async (t) => {
+  const { workspace, pmRoot, client } = await nativeWorkspace(t, "brief-legacy-receipt-", "receipt");
+  const git = assertFixtureCommand(workspace, "git");
+  initGitFixture(git, "test@example.invalid", "pm-brief test", "main");
+  const { item } = await client.create({ type: "Task", title: "Merge receipt fixture" });
+  const itemPath = `.agents/pm/tasks/${item.id}.toon`;
+  const directory = join(workspace, ".git", "pm-merge-receipts");
+  await mkdir(directory);
+  const paths = [
+    { id: "legacy-single", stored: `'${itemPath}'`, expected: itemPath },
+    { id: "legacy-double", stored: `"${itemPath}"`, expected: itemPath },
+    { id: "legacy-mismatched", stored: `'${itemPath}"`, expected: `'${itemPath}"` },
+  ];
+  for (const { id, stored } of paths) {
+    await writeFile(join(directory, `${id}.json`), JSON.stringify({
+      version: 1, id, item_id: item.id, item_path: stored,
+      preferred: "theirs", fields_from_theirs: [], union_fields: [],
+      decisions: [{ field: "title", base: "Old", ours: "Keep both", theirs: "New", retained: "New", discarded: "Keep both" }],
+      state: "pending", created_at: "2026-07-20T01:00:00Z",
+    }));
+  }
+  const summary = await collectPendingMergeDecisions(pmRoot);
+  const receipts = new Map(summary?.receipts.map(receipt => [receipt.receiptId, receipt]));
+  for (const { id, expected } of paths) {
+    assert.equal(receipts.get(id)?.itemPath, expected);
+    assert.equal(receipts.get(id)?.preferred, "theirs");
+  }
+});
+
+test("governance keeps scanning when the stale-work SDK rejects and an unnamed field contains a secret", async (t) => {
+  const { pmRoot, client } = await nativeWorkspace(t, "brief-governance-fault-", "governance");
+  const { item } = await client.create({ type: "Task", title: "Existing item" });
+  const secret = "ghp_" + "a".repeat(36);
+  // A library caller can pass legacy data whose timestamp cannot be coerced.
+  const stored = { ...item, status: "in_progress", updated_at: Symbol("invalid timestamp") as unknown as string, "": secret };
+  const summary = await collectGovernanceSignals([stored], { pmRoot });
+  assert.deepEqual(summary.notChecked, ["stale work (TypeError)"]);
+  assert.deepEqual(summary.secretFindings.map(({ field, rule }) => ({ field, rule })), [
+    { field: "(unknown field)", rule: "github_token" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(summary), /ghp_/);
+
+  const custom = { ...item, extra: { get value() { throw null; } } };
+  const withoutSecretScan = await collectGovernanceSignals([custom], { pmRoot });
+  assert.deepEqual(withoutSecretScan.notChecked, ["secrets (unknown error)"]);
+});
+
+test("brief budget caps recent activity and reports the number omitted", async (t) => {
+  const { pmRoot, client } = await nativeWorkspace(t, "brief-budget-activity-", "history");
+  for (let index = 0; index < 12; index++) {
+    await client.create({ type: "Task", title: `Activity item ${index}` });
+  }
+  const brief = buildBrief([], { pmRoot, workspace: "history", includeHistory: true, historyLimit: 12, tokenBudget: 4000 });
+  assert.equal(brief.recentActivity?.length, 12);
+  const compact = JSON.parse(renderBrief({ ...brief, budget: { ...brief.budget, requestedTokens: 480 } }, "json")) as AgentBrief;
+  const retained = compact.recentActivity?.length ?? 0;
+  assert.equal(retained, 4);
+  assert.deepEqual(compact.recentActivity?.map(row => row.itemId), brief.recentActivity?.slice(0, retained).map(row => row.itemId));
+  assert.equal(compact.omissions?.sections.recentActivity, 12 - retained);
+});
+
+test("delta and divergence preserve earliest and latest timestamps for reversed event input", () => {
+  const early = "2026-07-20T01:00:00Z";
+  const late = "2026-07-20T02:00:00Z";
+  const delta = buildDelta([
+    actEntry("pm-z", "update", late), actEntry("pm-z", "update", early), actEntry("pm-a", "update", early),
+  ], new Map());
+  assert.deepEqual(delta.items.map(item => item.id), ["pm-z", "pm-a"]);
+  assert.equal(delta.items[0]?.firstTs, early);
+  assert.equal(delta.items[0]?.lastTs, late);
+
+  const divergence = classifyItemDivergence({
+    id: "pm-item",
+    ancestor: { events: [], itemPresent: true },
+    base: { events: [divEvent("update", late), divEvent("update", early)], itemPresent: true },
+    head: { events: [], itemPresent: true },
+  });
+  assert.equal(divergence.base.firstTs, early);
+  assert.equal(divergence.base.lastTs, late);
+});
+
+test("resolveRepoRoot reports a Git process terminated by signal", { skip: process.platform === "win32" }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "brief-interrupted-git-"));
+  const git = join(directory, "git");
+  await writeFile(git, '#!/bin/sh\nkill -TERM "$$"\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  try {
+    process.env.PATH = directory;
+    assert.throws(() => resolveRepoRoot(directory), /git gave no answer \(exit SIGTERM\)/);
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("direct command diagnostics keep unexpected dispatch failures typed and value-free", async (t) => {
+  const { pmRoot } = await nativeWorkspace(t, "brief-dispatch-failure-", "dispatch");
+  const { commands } = await activateBrief();
+  for (const [command, args, message] of [
+    ["brief alternatives", ["first", "second"], "alternatives tracker: Alternative comparison could not complete. Remedy: Run pm health and check tracker permissions before retrying"],
+    ["brief follow-through", ["decision"], "follow-through tracker: Follow-through read failed. Remedy: Run pm health and retry against readable native state"],
+  ] as const) {
+    const handler = commands.handlers.find(row => row.command === command);
+    assert.ok(handler);
+    await assert.rejects(async () => handler.run({
+      command, args: [...args], global: {}, pm_root: pmRoot, options: { tokenBudget: Symbol("invalid budget") },
+    }), { message, exitCode: 2 });
+  }
 });

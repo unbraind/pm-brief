@@ -35,7 +35,7 @@ pm brief next --count 5 --explain --format text
 pm brief stale --days 7
 pm brief since 7d
 pm brief since 2026-07-20 --format json
-pm brief since 2026-07-20T00:00:00Z --until 2026-07-22 --author alice
+pm brief since 2026-07-20T00:00:00Z --until 2026-07-22 --by alice
 ```
 
 ## Commands

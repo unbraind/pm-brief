@@ -197,6 +197,16 @@ test("recorded coverage keeps legacy acknowledgments readable and skips malforme
   const saved = initial.receipts[0].dependencies![0];
   await client.comments(packet.id, { add: "pm-brief.ack/v1 " + JSON.stringify({ receiver: "legacy", response: answers(packet) }), author: "legacy" });
   assert.equal((await inspectHandoffRepair(packet.id, options, "legacy")).validAcknowledgments, 1);
+  const legacyInventory = {
+    ...saved, evidenceLinks: saved.evidenceLinks.map(({ ref, ...link }) => link),
+  };
+  await client.comments(packet.id, {
+    add: "pm-brief.ack/v1 " + JSON.stringify({ receiver: "legacy-links", response: answers(packet), dependencies: [legacyInventory] }),
+    author: "legacy-links",
+  });
+  const legacyLinks = await inspectHandoffRepair(packet.id, options, "legacy-links");
+  assert.equal(legacyLinks.validAcknowledgments, 1);
+  assert.deepEqual(legacyLinks.skippedReceipts, []);
   const foreign = (dependencies: unknown) => ({ receiver: "foreign", response: answers(packet), dependencies });
   const inventories: unknown[] = [
     null, [], [saved, saved], [{ ...saved, id: "unknown" }],

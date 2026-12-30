@@ -213,6 +213,9 @@ test("native command harness retains typed policy, control and tracker refusals"
     await writeFile(policyPath, JSON.stringify({ profile: "public", exclude: ["next.*.title"] }));
     const fileResult = await harness.runCommand({ command: "brief disclose", pmRoot, options: { policy: policyPath } });
     assert.equal((fileResult.result as DisclosureResult).profile, "public");
+    await assert.rejects(harness.runCommand({
+      command: "brief disclose", pmRoot, options: { policy: policyPath, audience: "internal" },
+    }), /disclosure policy/);
     await writeFile(policyPath, JSON.stringify({ profile: "public", [synthetic]: forbidden }));
     await assert.rejects(harness.runCommand({ command: "brief disclose", pmRoot, options: { policy: policyPath } }), /disclosure policy/);
     await writeFile(policyPath, "{invalid json");

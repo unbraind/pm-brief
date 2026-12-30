@@ -1,3 +1,5 @@
+import { activateBrief } from "./support/brief-activation.ts";
+import { runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
 import { handoffRefusal } from "./support/refusal.ts";
 import { installBriefFixture } from "./support/native-workspace.ts";
 import { testTime } from "./support/time.ts";
@@ -344,6 +346,43 @@ test("real CLI repair and renew emit bounded JSON and native TOON with no git ex
   const bad = run(["--json", "brief", "handoff", "repair", packet.id, "--receiver", "unknown"]); assert.equal(bad.status, 2); assert.match(bad.stdout + bad.stderr, /handoff_unacknowledged/);
 });
 
+test("registered handoff repair and renewal keep typed refusals and apply a native renewal", async () => {
+  const { dep, packet } = await fixture();
+  await client.update(dep, { body: "Changed after acknowledgment" });
+  const { commands } = await activateBrief();
+  const context = { pmRoot, global: { author: "receiver" }, args: [packet.id] };
+  const repairCommand = { ...context, command: "brief handoff repair" };
+  const repair = (await runRegisteredCommandForTest(commands, repairCommand)).result as HandoffRepair;
+  assert.equal(repair.receiver, "receiver");
+  assert.deepEqual(repair.groups.flatMap(group => group.changes.map(change => change.id)), [dep]);
+  await assert.rejects(runRegisteredCommandForTest(commands, {
+    ...repairCommand, options: { receiver: "unknown" },
+  }), /handoff unacknowledged/);
+
+  const input = join(workspace, "registered-renewal.json");
+  await writeFile(input, JSON.stringify(renewal(repair)));
+  const renewCommand = { ...context, command: "brief handoff renew", options: { input } };
+  const applied = (await runRegisteredCommandForTest(commands, renewCommand)).result as HandoffRepair;
+  assert.equal(applied.validAcknowledgments, repair.totalGroups);
+  assert.deepEqual(applied.groups, []);
+  await client.update(dep, { body: "Changed again after renewal" });
+  await assert.rejects(runRegisteredCommandForTest(commands, renewCommand), /handoff stale/);
+});
+
+test("registered handoff command reports a tracker remedy for unexpected dispatch errors", async () => {
+  const { commands } = await activateBrief();
+  const handler = commands.handlers.find(row => row.command === "brief handoff repair");
+  assert.ok(handler);
+  // A direct SDK invocation can pass an unknown value, unlike the CLI's string flag.
+  await assert.rejects(async () => handler.run({
+    command: handler.command, args: [], options: { tokenBudget: Symbol("invalid budget") },
+    global: { author: "receiver" }, pm_root: pmRoot,
+  }), {
+    message: "handoff tracker: Handoff operation could not complete. Remedy: Run pm health and check tracker permissions before retrying",
+    exitCode: 2,
+  });
+});
+
 test("partial renewals, evidence-only roots, new and removed blockers, and foreign native records", async () => {
   const { dep, first, other, packet } = await fixture();
   const extra = (await client.create({ type: "Task", title: "Evidence outside the focus closure" })).item.id;
@@ -417,4 +456,57 @@ test("an old target refuses even when a peer has already renewed a newer source 
   };
   await assert.rejects(renewHandoff(packet.id, old, { ...options, client: interleaved }), refuses("stale"));
   assert.equal((await inspectHandoffRepair(packet.id, options)).groups.length, 0);
+});
+
+test("an older packet with an absent blocker snapshot yields a repair group", async () => {
+  const { dep, first, packet } = await fixture();
+  const document = { ...packet.contract, items: packet.contract.items.filter(row => row.id !== dep) };
+  const digest = createHash("sha256").update(canonicalJson(document)).digest("hex");
+  await client.update(packet.id, { body: JSON.stringify({ document, digest }) });
+  await client.comments(packet.id, {
+    add: "pm-brief.ack/v1 " + JSON.stringify({ receiver: "legacy", response: { ...answers(packet), digest } }),
+    author: "legacy",
+  });
+  const repair = await inspectHandoffRepair(packet.id, options, "legacy");
+  const affected = repair.groups.find(group => group.id === first);
+  assert.deepEqual(affected?.changes.map(change => change.id), [dep]);
+  assert.equal(affected?.changes[0]?.from, null);
+});
+
+test("renewal refused during a native lease keeps pending work and can retry", async () => {
+  const { dep, packet } = await fixture();
+  await client.update(dep, { body: "Changed before a competing lease" });
+  const repair = await inspectHandoffRepair(packet.id, options);
+  const input = renewal(repair);
+  const leaseId = `brief-renew-${createHash("sha256").update(JSON.stringify(packet.id)).digest("hex")}`;
+  const release = await acquireLock(pmRoot, leaseId, 300, "peer", false, true, 0);
+  try {
+    await assert.rejects(renewHandoff(packet.id, input, options), {
+      message: "Another receiver renewal holds the tracker lease", code: "tracker",
+    });
+    assert.deepEqual((await inspectHandoffRepair(packet.id, options)).groups, repair.groups);
+  } finally { await release(); }
+  assert.deepEqual((await renewHandoff(packet.id, input, options)).groups, []);
+});
+
+test("repair ignores ordinary comments and refuses a forged renewal target", async () => {
+  const { dep, first, packet, contract } = await fixture();
+  await client.update(dep, { body: "Changed after initial handoff" });
+  const before = await inspectHandoffRepair(packet.id, options);
+  const input = renewal(before);
+  const current = await previewHandoff(contract, options);
+  const row = { ...input.groups[0], items: current.contract.items.filter(item => item.id === dep || item.id === first) };
+  await client.comments(packet.id, { add: "Regular coordination comment", author: "receiver" });
+  await client.comments(packet.id, {
+    add: "pm-brief.renew/v1 " + JSON.stringify({ receiver: "peer", digest: input.digest, groups: [row] }),
+    author: "peer",
+  });
+  const forgedGroup = { ...row, target: "f".repeat(64) };
+  await client.comments(packet.id, {
+    add: "pm-brief.renew/v1 " + JSON.stringify({ receiver: "receiver", digest: input.digest, groups: [forgedGroup] }),
+    author: "receiver",
+  });
+  const after = await inspectHandoffRepair(packet.id, options);
+  assert.deepEqual(after.groups, before.groups);
+  assert.deepEqual(after.skippedReceipts.map(row => row.index), [4]);
 });

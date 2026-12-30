@@ -636,3 +636,13 @@ test("native non-git CLI and injected command emit bounded JSON/TOON and typed u
   assert.deepEqual(await snapshot(f.pmRoot), advisoryBefore);
   assert.equal(run(["--author", "fixture", "start-task", f.item]).status, 0);
 });
+
+test("a native action with a missing type policy registry cannot certify a start", async (t) => {
+  const { client } = await nativeWorkspace(t, "brief-action-source-types-", "source");
+  await client.schemaAddType("External", { folder: "externals" });
+  const { item } = await client.create({ type: "External", title: "Native registered type" });
+  const { pmRoot } = await nativeWorkspace(t, "brief-action-other-types-", "policy");
+  const result = await buildActionPrerequisiteBrief({ command: "start-task", item: item.id }, { client, pmRoot });
+  assert.equal(result.ready, false);
+  assert.ok(result.refusals.some(row => row.capability === "type-options"));
+});
