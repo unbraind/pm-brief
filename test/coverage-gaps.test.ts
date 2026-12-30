@@ -1000,6 +1000,7 @@ test("failed pm JSON parsing gives the reason and quotes no part of an address",
     ["https://u:p@x", "Unexpected token 'h', the output is not valid JSON"],
     ["https://user:a-long-password@host.example/path", "Unexpected token 'h', the output is not valid JSON"],
     ['[1, https://user:a-long-password@host.example/path]', "Unexpected token 'h', the output is not valid JSON"],
+    ['["ssh://me:pw@h", x]', "Unexpected token 'x', the output is not valid JSON"],
     ["Error: no tracker here", "Unexpected token 'E', \"Error: no \"... is not valid JSON"],
   ] as const) {
     assert.throws(() => parsePmItemsOutput(output), { message: `Unable to parse pm item JSON: ${message}` });
@@ -1016,7 +1017,7 @@ test("activity retains the real pm refusal and its refresh command reapplies the
   }
 
   const kept = await client.create({ type: "Task", title: "Kept event" });
-  const excluded = await client.create({ type: "Task", title: "Excluded event", author: "Mary O'Neil" });
+  const excluded = await client.create({ type: "Task", title: "Excluded event", author: "other" });
   const { commands } = await activateBrief();
   const result = await runRegisteredCommandForTest(commands, {
     command: "brief since", args: ["1d"], pmRoot,
@@ -1024,13 +1025,19 @@ test("activity retains the real pm refusal and its refresh command reapplies the
   });
   const { output, items } = result.result as { output: string; items: Array<{ id: string; title: string }> };
   assert.match(output, /^Refresh: pm brief since 1d --by fixture$/m);
-  const spaced = await runRegisteredCommandForTest(commands, {
-    command: "brief since", args: ["1d"], pmRoot,
-    options: { by: "Mary O'Neil", format: "text" }, global: { json: false },
-  });
-  const refresh = /^Refresh: (.+)$/m.exec((spaced.result as { output: string }).output)?.[1] ?? "";
-  const words = execFileSync("sh", ["-c", `for word in ${refresh}; do printf '%s\\n' "$word"; done`], { encoding: "utf8" });
-  assert.deepEqual(words.trimEnd().split("\n"), ["pm", "brief", "since", "1d", "--by", "Mary O'Neil"]);
+  for (const [author, quoted] of [["Mary O'Neil", `"Mary O'Neil"`], ["$HOME 'x'", String.raw`'$HOME '\''x'\'''`]] as const) {
+    await client.create({ type: "Task", title: "Quoted author", author });
+    const named = await runRegisteredCommandForTest(commands, {
+      command: "brief since", args: ["1d"], pmRoot, options: { by: author, format: "text" }, global: { json: false },
+    });
+    const refresh = /^Refresh: (.+)$/m.exec((named.result as { output: string }).output)?.[1] ?? "";
+    assert.equal(refresh, `pm brief since 1d --by ${quoted}`);
+    // A standard Windows installation has no sh.
+    if (process.platform !== "win32") {
+      const words = execFileSync("sh", ["-c", `for word in ${refresh}; do printf '%s\\n' "$word"; done`], { encoding: "utf8" });
+      assert.deepEqual(words.trimEnd().split("\n"), ["pm", "brief", "since", "1d", "--by", author]);
+    }
+  }
   assert.equal(items.find(item => item.id === kept.item.id)?.title, "Kept event");
   assert.equal(items.some(item => item.id === excluded.item.id), false);
 });

@@ -2845,14 +2845,15 @@ function pmProcessError(result: SpawnSyncReturns<string>, fallback: string): Com
 /**
  * Parse either raw pm JSON stream and say why it failed.
  *
- * The parser quotes the first characters around the error and can cut an address before its `@`. A quote with an
- * address is therefore left out as a whole; the reason and every other quote stay.
+ * The parser quotes a few characters around the error and can cut an address on either side. A visible part of a
+ * password still has the `://` before it or the `@` after it, so a quote with one of them is left out as a whole.
+ * The reason and every other quote stay.
  */
 function parsePmJson(output: string, subject: "item" | "activity"): unknown {
   try {
     return JSON.parse(output);
   } catch (error) {
-    const detail = (error as SyntaxError).message.replace(/(?:\.{3})?"[^]*:\/\/[^]*"(?:\.{3})?/u, "the output");
+    const detail = (error as SyntaxError).message.replace(/, (?:\.{3})?"[^]*(?::\/\/|@)[^]*"(?:\.{3})? is not/u, ", the output is not");
     throw new CommandError(`Unable to parse pm ${subject} JSON: ${detail}`);
   }
 }
@@ -3379,12 +3380,21 @@ function describeDeltaItem(change: DeltaItemChange): string {
   return detail;
 }
 
+/**
+ * Quote a word of a command to copy, only when needed. Double quotes mean the same in a POSIX shell, PowerShell and
+ * the Windows Command Prompt; single quotes take over for the characters that double quotes do not protect.
+ */
+function quoteWord(word: string): string {
+  if (/^[\w.:+@/=-]+$/u.test(word)) return word;
+  return /["$`\\!%]/u.test(word) ? `'${word.replaceAll("'", String.raw`'\''`)}'` : `"${word}"`;
+}
+
 /** Build a refresh command that reproduces the delta window and author filter. */
 function deltaRefreshCommand(summary: DeltaSummary): string {
   const parts = ["pm", "brief", "since", summary.since];
   if (summary.until) parts.push("--until", summary.until);
   if (summary.author) parts.push("--by", summary.author);
-  return parts.map((part) => /^[\w.:+@%/=-]+$/u.test(part) ? part : `'${part.replaceAll("'", "'\\''")}'`).join(" ");
+  return parts.map(quoteWord).join(" ");
 }
 
 /**
