@@ -3385,8 +3385,8 @@ function describeDeltaItem(change: DeltaItemChange): string {
  * the Windows Command Prompt; single quotes take over for the characters that double quotes do not protect.
  */
 function quoteWord(word: string): string {
-  if (/^[\w.:+@/=-]+$/u.test(word)) return word;
-  return /["$`\\!%]/u.test(word) ? `'${word.replaceAll("'", String.raw`'\''`)}'` : `"${word}"`;
+  if (/^[\w.:+@%/=-]+$/u.test(word)) return word;
+  return /["$`\\!]/u.test(word) ? `'${word.replaceAll("'", String.raw`'\''`)}'` : `"${word}"`;
 }
 
 /** Build a refresh command that reproduces the delta window and author filter. */

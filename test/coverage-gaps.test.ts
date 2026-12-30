@@ -1025,7 +1025,7 @@ test("activity retains the real pm refusal and its refresh command reapplies the
   });
   const { output, items } = result.result as { output: string; items: Array<{ id: string; title: string }> };
   assert.match(output, /^Refresh: pm brief since 1d --by fixture$/m);
-  for (const [author, quoted] of [["Mary O'Neil", `"Mary O'Neil"`], ["$HOME 'x'", String.raw`'$HOME '\''x'\'''`]] as const) {
+  for (const [author, quoted] of [["100%", "100%"], ["Mary O'Neil", `"Mary O'Neil"`], ["$HOME 'x'", String.raw`'$HOME '\''x'\'''`]] as const) {
     await client.create({ type: "Task", title: "Quoted author", author });
     const named = await runRegisteredCommandForTest(commands, {
       command: "brief since", args: ["1d"], pmRoot, options: { by: author, format: "text" }, global: { json: false },
