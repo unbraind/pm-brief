@@ -191,12 +191,18 @@ git branch feat/other
 ```
 
 ```bash
-pm brief diverge                                  # HEAD vs origin/HEAD (else main, else master)
-pm brief diverge main                             # explicit base
-pm brief diverge --base main --head feat/other    # neither side has to be checked out
-pm brief diverge --base main --format json        # machine-readable for agents
-pm brief diverge --base main --include-clean      # also list one-sided items individually
+pm brief diverge
+pm brief diverge main
+pm brief diverge --base main --head feat/other
+pm brief diverge --base main --format json
+pm brief diverge --base main --include-clean
 ```
+
+| Example | Behavior |
+| --- | --- |
+| `pm brief diverge` | Compares `HEAD` with `origin/HEAD`, falling back to `main` and then `master`. |
+| `--base main --head feat/other` | Compares the two refs from any checkout in the repo. |
+| `--include-clean` | Lists items changed on only one side individually. |
 
 It reads each item's append-only history ledger at the merge base, the base tip
 and the head tip, diffs the JSON-Patch paths each side added, and classifies
@@ -268,12 +274,20 @@ cleanly, and the create-time advisory could only see each agent's own tracker.
 The sweep ranks pairs using the same SDK similarity score as `pm create`.
 
 ```bash
-pm brief duplicates                                  # default threshold 0.6, all statuses
-pm brief duplicates --threshold 0.5                 # looser match cutoff (0..1 inclusive)
-pm brief duplicates --since 2026-07-25               # post-merge mode: only items created at/after this merge
-pm brief duplicates --status open,closed --limit 5  # filter candidates, cap pairs reported
-pm brief duplicates --format json                    # bare object, no envelope
+pm brief duplicates
+pm brief duplicates --threshold 0.5
+pm brief duplicates --since 2026-07-25
+pm brief duplicates --status open,closed --limit 5
+pm brief duplicates --format json
 ```
+
+| Example | Behavior |
+| --- | --- |
+| `pm brief duplicates` | Checks all statuses with a threshold of `0.6`. |
+| `--threshold 0.5` | Allows looser matches on a scale from 0 to 1, inclusive. |
+| `--since 2026-07-25` | Checks only items created on or after the given merge date. |
+| `--status open,closed --limit 5` | Filters candidate items by status and caps the number of pairs reported. |
+| `--format json` | Returns a bare JSON object. |
 
 For each pair it emits both ids, titles, statuses, types, the score rounded to
 three decimals, the SDK match reason, and an **advisory** remediation command
