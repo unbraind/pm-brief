@@ -13,11 +13,19 @@ import { acknowledgeHandoff, createHandoff, inspectHandoffRepair, renewHandoff }
 import type { HandoffAcknowledgedGroup, HandoffContract, HandoffEvidence, HandoffOptions, HandoffPacket, HandoffRepair, HandoffRenewal } from "../index.ts";
 
 const workspace = await mkdtemp(join(tmpdir(), "brief-recorded-coverage-"));
-const pmRoot = join(workspace, "tracker");
-const client = new PmClient({ pmRoot, author: "coverage-model", noExtensions: true });
-const options: HandoffOptions = { pmRoot, client, author: "receiver", tokenBudget: 64000 };
+let trackers = 0;
+let client: PmClient;
+let options: HandoffOptions;
+/** Continue in an empty tracker. pm reads the history of every deleted item on each list (unbraind/pm-cli#1952). */
+async function openTracker(): Promise<void> {
+  const pmRoot = join(workspace, `tracker-${++trackers}`);
+  const opened = new PmClient({ pmRoot, author: "coverage-model", noExtensions: true });
+  await opened.init("coverage", { defaults: true, agentGuidance: "skip", mergeFence: false });
+  client = opened;
+  options = { pmRoot, client, author: "receiver", tokenBudget: 64000 };
+}
 const savedCeiling = process.env.GIT_CEILING_DIRECTORIES;
-before(async () => { process.env.GIT_CEILING_DIRECTORIES = dirname(workspace); await client.init("coverage", { defaults: true, agentGuidance: "skip", mergeFence: false }); });
+before(async () => { process.env.GIT_CEILING_DIRECTORIES = dirname(workspace); await openTracker(); });
 after(async () => { if (savedCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = savedCeiling; await rm(workspace, { recursive: true, force: true }); });
 
 /** Return native source rows through the complete SDK reader, never an alternate parser or normalizer. */
@@ -107,13 +115,15 @@ test("recorded dependency regression: removed blocker cannot drop still-required
 
 test("recorded dependency model: 500 seeded random sequences cover acknowledgments, graph edits, evidence edits and deletion", { timeout: testTime(900000) }, async t => {
   // Each independent sequence has bounded live state, so long receipt streams cannot hide state-model mistakes.
-  for (const item of (await rows()).values()) await client.delete(item.id);
   const seeds = [0xdecafbad, 0x1052026];
   const counts = { acknowledge: 0, renew: 0, addBlocker: 0, removeBlocker: 0, addEvidence: 0, removeEvidence: 0, editEvidence: 0, editFocus: 0, deleteItem: 0 };
   for (const seed of seeds) {
     let randomState = seed;
     const random = () => { randomState ^= randomState << 13; randomState ^= randomState >>> 17; randomState ^= randomState << 5; return randomState >>> 0; };
     for (let sequence = 0; sequence < testDepth(250); sequence++) {
+      // Node lets the function of a timed-out test go on; it must not take the tracker of the next test.
+      t.signal.throwIfAborted();
+      if (sequence % 25 === 0) await openTracker();
       const ids: string[] = [];
       for (const label of ["focus", "blocker", "outside-evidence", "unrelated-focus"]) ids.push((await client.create({ type: "Task", title: `${label} ${seed} ${sequence}` })).item.id);
       const [focus, blocker, outside, unrelated] = ids;
