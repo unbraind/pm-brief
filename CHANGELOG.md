@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Preserve the assignee in governance stale-work scans ([pm-brief-szeh](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-szeh.toon))
 - The model test of recorded coverage exceeds its limit with pm 2026.12.30 ([pm-brief-model-test-time](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-model-test-time.toon))
 
 ### Dependencies

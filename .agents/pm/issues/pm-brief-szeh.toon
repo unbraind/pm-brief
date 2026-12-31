@@ -2,10 +2,19 @@ id: pm-brief-szeh
 title: Preserve the assignee in governance stale-work scans
 description: "In a scratch tracker, claim a task, set it in progress, and inspect 48 hours after its last update. The native SDK stale-work scan excludes the owned task. pm-brief lists the task as stale because its metadata adapter omits assignee. Preserve the native ownership field and test both owned and unowned old items."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-30T22:49:09.888Z"
-updated_at: "2026-12-30T22:49:09.888Z"
+updated_at: "2026-12-31T00:58:56.104Z"
+closed_at: "2026-12-31T00:58:56.065Z"
+completed_at: "2026-12-31T00:58:56.065Z"
 author: codex-agent
+resolution: toItemMetadata passes the assignee on to the scan of the SDK.
+expected_result: Claimed work in progress is not listed as stale; old work without an assignee is.
+actual_result: "A test with one claimed and one unclaimed item, seen 48 hours later, lists only the unclaimed one; it fails without the change."
+files[2]{path,scope}:
+  index.ts,project
+  test/large-projects.test.ts,project
+close_reason: "The stale-work scan gets the assignee, so only work that nobody holds is listed."
 body: ""

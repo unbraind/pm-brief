@@ -6,7 +6,7 @@ import { PmClient, createExtensionCommandSdk, scanMutationSecrets } from "@unbra
 import { runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
 import {
   buildBrief, collectGovernanceSignals, findItemSecrets, governanceIsEmpty, renderAgentPrompt, renderMarkdownBrief, renderMarkdownGovernance,
-  renderSlackBrief, renderTextGovernance, readNextOrderedIds, type DuplicateSweepSummary, type PmItem,
+  renderSlackBrief, renderTextGovernance, readNextOrderedIds, type DuplicateSweepSummary, type PmItem, readPmItems,
 } from "../index.ts";
 import { activateBrief } from "./support/brief-activation.ts";
 import { installBriefFixture, nativeWorkspace, noGitCli, prepareNoGitCli } from "./support/native-workspace.ts";
@@ -158,8 +158,22 @@ test("the brief keeps items whose type comes from another package", async (t) =>
   };
   assert.equal(action.checklist.find(row => row.key === "option:author")?.state, "missing");
   assert.equal(action.refusals.some(row => row.capability === "type-options"), false);
+  const governance = JSON.parse(run("brief", "governance", "--format", "json")) as { storageFindings: Array<{ kind: string; id: string }>; notChecked?: string[] };
+  assert.deepEqual([governance.storageFindings, governance.notChecked], [[], undefined], "a sound item of a package type is no storage finding");
   // Without a client from the host, the package finds the type on its own.
   assert.match(await runBrief(pmRoot, "brief next", { format: "json" }), new RegExp(id));
+});
+
+test("work in progress that somebody holds is not stale, abandoned work is", async (t) => {
+  const { pmRoot, client } = await nativeWorkspace(t, "brief-stale-", "stale");
+  const [held, abandoned] = [await client.create({ title: "Held", type: "Task" }), await client.create({ title: "Abandoned", type: "Task" })].map(({ item }) => item.id);
+  for (const id of [held, abandoned]) await client.update(id, { status: "in_progress" });
+  await client.claim(held);
+  const items = readPmItems(pmRoot);
+  assert.ok(items.find(({ id }) => id === held)?.assignee);
+  const generatedAt = new Date(Date.now() + 48 * 3_600_000).toISOString();
+  const { staleInProgress, staleInProgressTotal } = await collectGovernanceSignals(items, { pmRoot, staleHours: 24, generatedAt });
+  assert.deepEqual([staleInProgress.map(({ id }) => id), staleInProgressTotal], [[abandoned], 1]);
 });
 
 test("the order of the next work comes from pm, and from the brief itself when pm cannot answer", async (t) => {
