@@ -141,7 +141,7 @@ test("the brief keeps items whose type comes from another package", async (t) =>
   await mkdir(extension, { recursive: true });
   await writeFile(join(extension, "manifest.json"), JSON.stringify({ name: "garden", version: "1.0.0", entry: "index.js", capabilities: ["schema"] }));
   await writeFile(join(extension, "package.json"), JSON.stringify({ name: "garden", version: "1.0.0", type: "module" }));
-  await writeFile(join(extension, "index.js"), 'export default { activate(api) { api.registerItemTypes([{ name: "Plant", folder: "plants" }]); } };\n');
+  await writeFile(join(extension, "index.js"), 'export default { activate(api) { api.registerItemTypes([{ name: "Plant", folder: "plants", command_option_policies: [{ command: "update", option: "author", required: true }] }]); } };\n');
   await prepareNoGitCli(workspace);
   const pm = noGitCli(workspace, pmRoot, 60_000);
   const run = (...args: string[]): string => {
@@ -153,6 +153,11 @@ test("the brief keeps items whose type comes from another package", async (t) =>
   const id = created.item?.id ?? created.id!;
   const brief = JSON.parse(run("brief", "--json")) as { nextItems?: Array<{ id: string; type: string }> };
   assert.match(JSON.stringify(brief), new RegExp(id));
+  const action = JSON.parse(run("--json", "brief", "action", "start-task", id)) as {
+    checklist: Array<{ key: string; state: string }>; refusals: Array<{ capability: string }>;
+  };
+  assert.equal(action.checklist.find(row => row.key === "option:author")?.state, "missing");
+  assert.equal(action.refusals.some(row => row.capability === "type-options"), false);
   // Without a client from the host, the package finds the type on its own.
   assert.match(await runBrief(pmRoot, "brief next", { format: "json" }), new RegExp(id));
 });

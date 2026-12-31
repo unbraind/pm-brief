@@ -624,6 +624,11 @@ interface RenderedCommandResult {
   output: string;
 }
 
+/** Compare code units so event timestamps and opaque keys have a stable ordering. */
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -665,8 +670,9 @@ function validateReadOnlyOutput(ctx: CommandHandlerContext): void {
   }
 }
 
+/** Wrap a document whose renderer already supplies the final newline. */
 function renderedCommandResult(output: string): RenderedCommandResult {
-  return { pmBriefRendered: true, output: output.endsWith("\n") ? output : `${output}\n` };
+  return { pmBriefRendered: true, output };
 }
 
 /** Determine whether an unknown command result carries valid pre-rendered pm-brief output. */
@@ -1053,7 +1059,7 @@ function rankItem(item: PmItem, rels: Relationship[], activeIds: Set<string>, no
 }
 
 /** Project ranked tracker metadata into the compact agent-facing brief item. */
-function toBriefItem(item: PmItem, rels: Relationship[], allItems: PmItem[], now: Date, activeIds?: Set<string>, rankOverride?: RankEvidence): BriefItem {
+function toBriefItem(item: PmItem, rels: Relationship[], allItems: PmItem[], now: Date, activeIds: Set<string>, rankOverride?: RankEvidence): BriefItem {
   const contextRelationships = [...allItems.flatMap(extractRelationships).map((rel) =>
     rel.kind === "blocks" && !isExternalRelationship(rel) ? { ...rel, from: rel.to, to: rel.from, kind: "blocked_by" } : rel), ...rels];
   const dependencyIds = uniqueStrings(contextRelationships.filter((rel) => rel.from === item.id).map((rel) => rel.to));
@@ -1065,7 +1071,7 @@ function toBriefItem(item: PmItem, rels: Relationship[], allItems: PmItem[], now
     ...linksFor(item),
   ]).slice(0, 8);
   const priority = typeof item.priority === "number" ? item.priority : undefined;
-  const rank = rankOverride ?? rankItem(item, rels, activeIds ?? activeItemIds(allItems), now);
+  const rank = rankOverride ?? rankItem(item, rels, activeIds, now);
   const whyNow = rank.blocked
     ? "blocked: resolve prerequisite before implementation"
     : priority !== undefined
@@ -1239,7 +1245,6 @@ function itemClosedAt(item: PmItem): string {
 
 /** Compute the middle observation, averaging the two middle values for an even sample. */
 function median(values: number[]): number {
-  if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
@@ -1247,7 +1252,6 @@ function median(values: number[]): number {
 
 /** Select the requested percentile from sorted cycle-time observations. */
 function percentile(values: number[], p: number): number {
-  if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
   const rank = Math.ceil((p / 100) * sorted.length);
   return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))]!;
@@ -1290,6 +1294,7 @@ export function summarizeMomentum(items: PmItem[], options: BriefOptions = {}): 
     }
   }
   const throughputPerDay = windowDays > 0 ? Math.round((closed.length / windowDays) * 100) / 100 : 0;
+  // The median and percentile helpers only receive a nonempty sample here.
   const cycleTime: MomentumCycleTime | undefined = cycleDaysList.length > 0
     ? { sampleSize: cycleDaysList.length, medianDays: round1(median(cycleDaysList)), p90Days: round1(percentile(cycleDaysList, 90)) }
     : undefined;
@@ -1304,7 +1309,7 @@ export function summarizeRisks(items: PmItem[], options: BriefOptions = {}): Bri
   const stale: BriefRisk[] = [];
   const rels = blockerRelationships(items, options.statusRegistry);
   for (const item of items.filter((candidate) => !isClosed(candidate, options.statusRegistry))) {
-    if (rels.some((rel) => rel.from === item.id && (rel.kind === "blocked_by" || rel.kind === "depends_on"))) {
+    if (rels.some((rel) => rel.from === item.id)) {
       urgent.push({ itemId: item.id, severity: "high", reason: "blocked by visible dependency" });
     }
     if (item.deadline && Date.parse(item.deadline) < now.getTime()) {
@@ -1458,21 +1463,12 @@ const MERGE_DECISION_VALUE_MAX = 120;
 const MERGE_DECISION_MAX_RECEIPTS = 10;
 
 /**
- * Strip one matched layer of surrounding single or double quotes from a Git-supplied
- * item path. The field-aware merge driver records the `%P` path verbatim, and Git
- * wraps paths containing single quotes in a pair of single quotes (doubling internal
- * quotes), so a path like `'.pm/tasks/lab-fx0u.toon'` arrives with a stray wrapping
- * layer that makes it unreadable in output. Upstream tracking issue: unbraind/pm-cli#771
- * — this normalization is removable once the driver strips the wrapping layer itself.
+ * Older merge drivers stored Git's quoting around the item path. The SDK can
+ * still return those receipts, so strip a matched pair of outer quotes for display.
  */
 function normalizeItemPath(itemPath: string): string {
   const trimmed = itemPath.trim();
-  if (trimmed.length >= 2) {
-    const first = trimmed[0];
-    const last = trimmed[trimmed.length - 1];
-    if ((first === "'" || first === "\"") && first === last) return trimmed.slice(1, -1);
-  }
-  return trimmed;
+  return /^(["'])(.*)\1$/su.exec(trimmed)?.[2] ?? trimmed;
 }
 
 /**
@@ -1492,18 +1488,15 @@ function truncateForBrief(value: unknown): string {
  * takes (`fields_from_theirs`) and union collections (`union_fields`) merge
  * without loss and are intentionally not reported here.
  *
- * The requested side is read from `requested_preference` and falls back to
- * `preferred`. Those are the current and legacy spellings of the same field:
- * pm-cli renamed it and kept the old key readable so receipts already written
- * into a clone still parse. Both are optional, because a receipt settled by
- * `stable_value_order` names no side at all.
+ * The SDK receipt reader normalizes the legacy `preferred` field into
+ * `requested_preference` before returning the receipt.
  */
 function toMergeDecisionEntry(receipt: MergeDecisionReceipt): MergeDecisionEntry {
   return {
     receiptId: receipt.id,
-    itemId: normalizeItemPath(receipt.item_id),
+    itemId: receipt.item_id,
     itemPath: normalizeItemPath(receipt.item_path),
-    preferred: receipt.requested_preference ?? receipt.preferred,
+    preferred: receipt.requested_preference,
     conflictResolution: receipt.conflict_resolution,
     conflicts: receipt.decisions.map((decision) => ({
       field: decision.field,
@@ -1601,7 +1594,8 @@ function toGovernanceDuplicateCluster(
   cluster: DuplicateCluster,
   itemsById: ReadonlyMap<string, PmItem>,
 ): GovernanceDuplicateCluster {
-  const reason = cluster.matches[0]?.reason ?? "title_token_jaccard";
+  // SDK similarity.js builds each multi-item component from scored matches between unique item IDs.
+  const reason = cluster.matches[0]!.reason;
   const [canonical, ...others] = oldestFirst(cluster.items, itemsById).slice(0, GOVERNANCE_MAX_MEMBERS);
   const isPart = cluster.items.length > GOVERNANCE_MAX_MEMBERS;
   return {
@@ -1892,7 +1886,7 @@ export async function collectGovernanceSignals(
 
 /** Name an error by its code. Its message can hold a path of this machine, and a brief is shared. */
 function reasonOf(error: unknown): string {
-  const { code, name } = error as { code?: unknown; name?: unknown };
+  const { code, name } = (error ?? {}) as { code?: unknown; name?: unknown };
   return String(code ?? name ?? "unknown error");
 }
 
@@ -2112,8 +2106,8 @@ export function buildBrief(items: PmItem[], options: BriefOptions = {}): AgentBr
   const compromised = compromisedItemIds(options.mergeDecisions);
   const mark = (items: BriefItem[]): BriefItem[] =>
     compromised.size === 0 ? items : items.map((item) => (compromised.has(item.id) ? { ...item, mergeCompromised: true } : item));
+  // blockerRelationships already returns only canonical blocked_by edges.
   const blockers = rels
-    .filter((rel) => rel.kind === "blocked_by" || rel.kind === "depends_on")
     .map((rel) => {
       const blocker = rel.external ? undefined : items.find((item) => item.id === rel.to);
       return { itemId: rel.from, blockedBy: rel.to, kind: rel.kind, title: blocker ? titleOf(blocker) : undefined, status: blocker ? statusOf(blocker) : undefined };
@@ -2685,7 +2679,7 @@ export function readPmItems(
     "full",
   ]);
   if (result.status !== 0) {
-    throw new CommandError(result.stderr?.trim() || result.error?.message || "`pm list --all` complete-corpus read failed");
+    throw pmProcessError(result, "`pm list --all` complete-corpus read failed");
   }
   return parsePmItemsOutput(result.stdout);
 }
@@ -2816,13 +2810,7 @@ function refuseIncompleteList(signals: string[], record: Record<string, unknown>
  * absent, contradictory, bounded, compacted, filtered, or identity-unsafe.
  */
 export function parsePmItemsOutput(output: string): PmItem[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(output);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new CommandError(`Unable to parse pm item JSON: ${detail}`);
-  }
+  const parsed = parsePmJson(output, "item");
   const record = asRecord(parsed);
   if (record === undefined) {
     refuseIncompleteList(
@@ -2842,6 +2830,32 @@ export function parsePmItemsOutput(output: string): PmItem[] {
 /** The version of the pm that this package runs with. */
 function pmVersion(): string {
   return (JSON.parse(readFileSync(new URL(import.meta.resolve("@unbrained/pm-cli/package.json")), "utf8")) as { version: string }).version;
+}
+
+/** Mask the user and password of an address of any scheme that a diagnostic quotes. */
+function redactDiagnostic(message: string): string {
+  return message.replace(/\b([a-z][a-z\d+.-]*:\/\/)[^@/?#\s"<>]+@/giu, "$1[redacted]@");
+}
+
+/** Preserve the CLI diagnostic or report why its process could not provide one. */
+function pmProcessError(result: SpawnSyncReturns<string>, fallback: string): CommandError {
+  return new CommandError(redactDiagnostic(result.stderr?.trim() || result.error?.message || fallback));
+}
+
+/**
+ * Parse either raw pm JSON stream and say why it failed.
+ *
+ * The parser quotes a few characters around the error and can cut an address on either side. A visible part of a
+ * password still has the `://` before it or the `@` after it, so a quote with one of them is left out as a whole.
+ * The reason and every other quote stay.
+ */
+function parsePmJson(output: string, subject: "item" | "activity"): unknown {
+  try {
+    return JSON.parse(output);
+  } catch (error) {
+    const detail = (error as SyntaxError).message.replace(/, (?:\.{3})?"[^]*(?::\/\/|@)[^]*"(?:\.{3})? is not/u, ", the output is not");
+    throw new CommandError(`Unable to parse pm ${subject} JSON: ${detail}`);
+  }
 }
 
 /** Run the project-local pm CLI through Node so Windows never has to execute an npm `.cmd` shim. */
@@ -2964,20 +2978,14 @@ export function readActivitySince(
   args.push("--limit", String(limit));
   const result = spawnPm(args);
   if (result.status !== 0) {
-    throw new CommandError(result.stderr?.trim() || result.error?.message || "`pm activity --json --full` failed");
+    throw pmProcessError(result, "`pm activity --json --full` failed");
   }
   return parseActivitySinceOutput(result.stdout);
 }
 
 /** Parse full activity output into chronological delta entries, failing loudly on malformed JSON. */
 export function parseActivitySinceOutput(output: string): DeltaActivityEntry[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(output);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new CommandError(`Unable to parse pm activity JSON: ${detail}`);
-  }
+  const parsed = parsePmJson(output, "activity");
   if (!parsed || typeof parsed !== "object") return [];
   const record = parsed as Record<string, unknown>;
   const entries = record.activity;
@@ -3003,7 +3011,7 @@ export function parseActivitySinceOutput(output: string): DeltaActivityEntry[] {
       message: text(r.message) || undefined,
     });
   }
-  normalized.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  normalized.sort((a, b) => compareText(a.ts, b.ts));
   return normalized;
 }
 
@@ -3055,7 +3063,7 @@ export function buildDelta(
 
   const items: DeltaItemChange[] = [];
   for (const [id, rawEvents] of byId) {
-    const events = [...rawEvents].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+    const events = [...rawEvents].sort((a, b) => compareText(a.ts, b.ts));
     const item = itemsById.get(id);
 
     let created = false;
@@ -3228,8 +3236,9 @@ export function buildDelta(
     const pa = typeof a.currentPriority === "number" ? a.currentPriority : 99;
     const pb = typeof b.currentPriority === "number" ? b.currentPriority : 99;
     if (pa !== pb) return pa - pb;
-    if (a.lastTs !== b.lastTs) return a.lastTs > b.lastTs ? -1 : 1;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    const newestFirst = compareText(b.lastTs, a.lastTs);
+    if (newestFirst !== 0) return newestFirst;
+    return compareText(a.id, b.id);
   });
 
   // Lifecycle-category counts mirror primary-section membership so every count
@@ -3372,24 +3381,20 @@ function describeDeltaItem(change: DeltaItemChange): string {
 }
 
 /**
- * Build the exact `pm brief since ...` command a reader can paste to reproduce
- * this delta, so a rendered report is self-refreshing rather than asking the
- * reader to recall the window and format flags.
- *
- * Mirrors the flags the delta was built with: the `since` checkpoint is always
- * present, `--until`/`--author` appear only when the summary carries them, and
- * `--format` appears only when a non-default format was requested.
- *
- * @param summary - Delta whose window, author and format drive the command text.
- * @param format - Output format to pin in the command, omitted when falsy.
- * @returns Space-joined command string carrying the summary's filters.
+ * Quote a word of a command to copy, only when needed. Double quotes mean the same in a POSIX shell, PowerShell and
+ * the Windows Command Prompt; single quotes take over for the characters that double quotes do not protect.
  */
-function deltaRefreshCommand(summary: DeltaSummary, format?: string): string {
+function quoteWord(word: string): string {
+  if (/^[\w.:+@%/=-]+$/u.test(word)) return word;
+  return /["$`\\!]/u.test(word) ? `'${word.replaceAll("'", String.raw`'\''`)}'` : `"${word}"`;
+}
+
+/** Build a refresh command that reproduces the delta window and author filter. */
+function deltaRefreshCommand(summary: DeltaSummary): string {
   const parts = ["pm", "brief", "since", summary.since];
   if (summary.until) parts.push("--until", summary.until);
-  if (summary.author) parts.push("--author", summary.author);
-  if (format) parts.push("--format", format);
-  return parts.join(" ");
+  if (summary.author) parts.push("--by", summary.author);
+  return parts.map(quoteWord).join(" ");
 }
 
 /**
@@ -3449,7 +3454,6 @@ function groupDeltaSections(items: DeltaItemChange[]): Array<{ title: string; me
 function renderGroupedDelta(items: DeltaItemChange[], slack: boolean): string[] {
   const lines: string[] = [];
   for (const { title, members } of groupDeltaSections(items)) {
-    if (members.length === 0) continue;
     if (slack) lines.push(`*${title}*`);
     else lines.push(`## ${title}`, "");
     for (const change of members) {
@@ -3784,15 +3788,16 @@ export function mergeBase(repoRoot: string, a: string, b: string): string | unde
 
 /** `git diff --name-only --diff-filter=ACMRD <from> <to> -- <pathspec>`, or `git ls-tree` when fromSha is undefined. */
 export function listChangedPaths(repoRoot: string, fromSha: string | undefined, toSha: string, pathspec: string): string[] {
-  const args: string[] = fromSha
-    ? ["diff", "--name-only", "--diff-filter=ACMRD", fromSha, toSha, "--", pathspec]
-    : ["ls-tree", "-r", "--name-only", toSha, "--", pathspec];
+  const command = fromSha ? "diff" : "ls-tree";
+  const args = fromSha
+    ? [command, "--name-only", "--diff-filter=ACMRD", fromSha, toSha, "--", pathspec]
+    : [command, "-r", "--name-only", toSha, "--", pathspec];
   const result = spawnSync("git", args, { cwd: repoRoot, encoding: "utf-8", maxBuffer: GIT_MAX_BUFFER });
-  assertGitRan(result, args[0] ?? "diff");
+  assertGitRan(result, command);
   // Neither `diff` nor `ls-tree` has a "negative but fine" exit code here: an
   // empty change set is reported as status 0 with empty stdout.
   if (result.status !== 0) {
-    throw new CommandError(`git ${args[0]} failed: ${result.stderr?.trim() || `exit ${String(result.status)}`}`, EXIT_CODE.USAGE);
+    throw new CommandError(`git ${command} failed: ${result.stderr?.trim() || `exit ${String(result.status)}`}`, EXIT_CODE.USAGE);
   }
   return result.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
 }
@@ -4032,7 +4037,7 @@ export function classifyItemDivergence(input: {
  * the side's whole history, since only new events can collide.
  */
 function summarizeSide(newSideEvents: DivergeEvent[], itemPresent: boolean, malformedLines: number): DivergeItem["base"] {
-  const sorted = [...newSideEvents].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  const sorted = [...newSideEvents].sort((a, b) => compareText(a.ts, b.ts));
   const fields = [...changedFieldPaths(newSideEvents)].filter((f) => !BENIGN_FIELDS.has(f)).sort();
   const authors = [...new Set(sorted.map((e) => e.author ?? "").filter(Boolean))].sort();
   return {
@@ -4193,7 +4198,7 @@ export function buildDivergence(
   visible.sort((a, b) => {
     const rankDiff = DIVERGE_SEVERITY_RANK[a.kind] - DIVERGE_SEVERITY_RANK[b.kind];
     if (rankDiff !== 0) return rankDiff;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    return compareText(a.id, b.id);
   });
 
   const totals = {
@@ -4782,7 +4787,7 @@ export function collapseDuplicatePairs(
       remediation: duplicateRemediationCommand(a, b, statusRegistry),
     });
   }
-  pairs.sort((x, y) => (y.score - x.score) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  pairs.sort((x, y) => (y.score - x.score) || compareText(x.id, y.id));
   return pairs;
 }
 
@@ -5318,7 +5323,7 @@ function registerCommands(api: ExtensionApi): void {
       const limit = readInt(options, ["limit"], 1000);
       const maxItems = readInt(options, ["max-items", "maxItems"], 40);
       const tokenBudget = readCommandTokenBudget(options, 4000);
-      const workspace = ctx.pm_root ?? ".agents/pm";
+      const workspace = ctx.pm_root;
       const entries = readActivitySince(workspace, { from: checkpoint, to: until, author, limit });
       const items = await readWorkspaceItems(ctx);
       const itemsById = new Map<string, PmItem>();
@@ -5366,7 +5371,7 @@ function registerCommands(api: ExtensionApi): void {
       const tokenBudget = readCommandTokenBudget(options, 4000);
       const format = readHistoryFormat(ctx, options);
 
-      const workspace = ctx.pm_root ?? ".agents/pm";
+      const workspace = ctx.pm_root;
       const cwd = process.cwd();
       const repoRoot = resolveRepoRoot(cwd);
       const pmRootRel = pmRootRelFromCtx(workspace, repoRoot);
@@ -5499,7 +5504,7 @@ function registerCommands(api: ExtensionApi): void {
       const sinceRaw = readString(options, "since");
       const since = sinceRaw ? parseSinceTimestamp(sinceRaw) : undefined;
 
-      const workspace = ctx.pm_root ?? ".agents/pm";
+      const workspace = ctx.pm_root;
       const items = await readWorkspaceItems(ctx);
       const candidates = selectDuplicateCandidates(items, { statuses, since });
       // The SDK scores a pair the same way as the advisory of `pm create`, so both agree.
@@ -5529,7 +5534,7 @@ function registerCommands(api: ExtensionApi): void {
     async run(ctx: CommandHandlerContext) {
       const { options, format, threshold } = readGovernanceOptions(ctx);
       const staleHours = readNonNegativeInt(options, ["stale-hours", "staleHours"], 72);
-      const workspace = ctx.pm_root ?? ".agents/pm";
+      const workspace = ctx.pm_root;
       const items = await readWorkspaceItems(ctx);
       const summary = await collectGovernanceSignals(items, {
         threshold,
@@ -5546,23 +5551,12 @@ function registerCommands(api: ExtensionApi): void {
 }
 
 /**
- * Read a single `git config` value, returning undefined for any non-zero or
- * empty result.
- *
- * Spawns `git config --get` scoped to the repository root and normalises a
- * missing key, a non-zero exit and a blank value all to `undefined`, so callers
- * can treat "not configured" uniformly without distinguishing each cause. Used
- * to probe the merge-driver fence commands during the fence evaluation.
- *
- * @param repoRoot - Repository root passed as the spawn cwd.
- * @param key - Git config key to read, e.g. `merge.pm-item-toon.driver`.
- * @returns The trimmed value, or undefined when unset or blank.
+ * Read a merge-driver command. The fence treats a missing or blank command
+ * uniformly as unconfigured.
  */
-function gitConfigGet(repoRoot: string, key: string): string | undefined {
+function gitConfigGet(repoRoot: string, key: string): string {
   const result = spawnSync("git", ["config", "--get", key], { cwd: repoRoot, encoding: "utf-8", maxBuffer: GIT_MAX_BUFFER });
-  if (result.status !== 0) return undefined;
-  const value = result.stdout?.trim();
-  return value || undefined;
+  return result.status === 0 ? result.stdout.trim() : "";
 }
 
 /**
@@ -5585,8 +5579,8 @@ function classifyPaths(paths: string[], pmRootRel: string, historyIds: Set<strin
       const basename = path.slice(historyPrefix.length, -".jsonl".length);
       historyIds.add(basename);
     } else if (path.endsWith(".toon")) {
-      const slashIdx = path.lastIndexOf("/");
-      const basename = slashIdx >= 0 ? path.slice(slashIdx + 1, -".toon".length) : path.slice(0, -".toon".length);
+      // The git listing is scoped to the tracker subdirectory.
+      const basename = path.slice(path.lastIndexOf("/") + 1, -".toon".length);
       toonIds.add(basename);
     }
   }

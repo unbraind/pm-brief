@@ -48,7 +48,10 @@ function validate(ids: string[], budget: number): void {
 function excerpts(value: unknown, source: string): DecisionExcerpt[] {
   if (value === null || value === undefined || value === "") return [];
   if (Array.isArray(value)) return value.flatMap((entry, i) => excerpts(entry, `${source}/${i}`));
-  if (typeof value === "object") return Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).flatMap(([key, entry]) => excerpts(entry, `${source}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`));
+  if (typeof value === "object") {
+    const fields = value as Record<string, unknown>;
+    return Object.keys(fields).sort().flatMap(key => excerpts(fields[key], `${source}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`));
+  }
   const text = String(value);
   // Whole paragraphs preserve complete recorded sentences, including punctuation.
   return [...text.matchAll(/[^\r\n]+(?:\r?\n(?!\s*\r?\n)[^\r\n]+)*/g)].map(match => ({ source, start: match.index, end: match.index + match[0].length, text: match[0] }));

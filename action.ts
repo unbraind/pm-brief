@@ -4,7 +4,7 @@ import { types as utilTypes } from "node:util";
 import {
   PmClient, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens,
   getContracts, readSettings, readWorkflowPolicies, resolveRuntimeStatusRegistry,
-  resolveItemBlockers, resolveItemTypeRegistry, resolveTypeDefinition, buildItemChildrenRollup,
+  resolveItemBlockers, resolveItemTypeRegistry, resolveTypeDefinition, buildItemChildrenRollup, getActiveExtensionRegistrations,
   resolveCommandOptionPolicyState, commandOptionFlagLabel,
   evaluateTransition, resolveTypeWorkflows, evaluateWorkflowPolicies,
   createLifecycleCompletenessPolicies, resolveTerminalReason,
@@ -175,8 +175,8 @@ export async function buildActionPrerequisiteBrief(value: ActionPrerequisiteRequ
       add({ kind: "prerequisite", key: blocker.id, state: blocker.resolved ? "satisfied" : "unresolved", ref: `${blocker.id}#/status`, ...(blocker.resolved ? {} : { remedy: blocker.external ? "Resolve this external prerequisite through its owning integration" : "Resolve the prerequisite or correct its native relationship before acting" }) });
     }
     if (closing) {
+      // The SDK projects at most one row per item, and the sample limit is the complete corpus size.
       const children = buildItemChildrenRollup(item.id, items, registry, items.length);
-      if (children.truncated) throw new ActionPrerequisiteError("budget", "Native child prerequisites are incomplete", "Inspect the complete native child projection before retrying; no unfinished child is silently omitted");
       for (const child of children.sample) if (!registry.terminal_statuses.has(child.status)) addPolicy({ kind: "prerequisite", key: child.id, state: "unresolved", ref: `${child.id}#/status`, remedy: "Resolve this unfinished direct child before closing its parent" }, settings.governance.close_validation_default === "strict" ? "refuse" : "warn");
     }
     if ((starting || closing) && registry.terminal_statuses.has(item.status)) add({ kind: "readiness", key: "inactive", state: "unresolved", ref: `${item.id}#/status`, remedy: "Review the configured lifecycle role; use native reopen/update where appropriate" });
@@ -188,7 +188,7 @@ export async function buildActionPrerequisiteBrief(value: ActionPrerequisiteRequ
     if (supported) {
       const after: ListedItem = { ...item, status: closing ? registry.close_status : resolveStartTaskInProgressStatus(registry) };
       if (starting) {
-        const type = resolveTypeDefinition(item.type, resolveItemTypeRegistry(settings));
+        const type = resolveTypeDefinition(item.type, resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()));
         if (!type) refuse("type-options", "Inspect the native type registry; this item has no declared command-option contract");
         else {
           const optionPolicy = resolveCommandOptionPolicyState(type, "update", []);

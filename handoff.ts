@@ -170,7 +170,11 @@ export function parseHandoffResponse(value: unknown): HandoffResponse {
 /** Canonical JSON makes revisions independent of object key insertion order. */
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object") return `{${Object.entries(value).filter(([, value]) => value !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, value]) => `${JSON.stringify(key)}:${canonical(value)}`).join(",")}}`;
+  if (value !== null && typeof value === "object") {
+    const fields = value as Record<string, unknown>;
+    const keys = Object.keys(fields).filter(key => fields[key] !== undefined).sort();
+    return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(fields[key])}`).join(",")}}`;
+  }
   return JSON.stringify(value);
 }
 /** Content-address every full tracker row and protocol object with SHA-256. */
@@ -346,13 +350,15 @@ export function parseHandoffRenewal(value: unknown): HandoffRenewal {
 }
 /** Traverse a saved or current blocker graph without introducing another dependency model. */
 function groupItems(root: string, items: HandoffRevision[]): HandoffRevision[] {
-  const pending = [root]; const found = new Map<string, HandoffRevision>();
+  const pending = new Set([root]);
+  const found: HandoffRevision[] = [];
   for (const id of pending) {
     const item = items.find(item => item.id === id);
-    if (!item || found.has(id)) continue;
-    found.set(id, item); pending.push(...item.blockers);
+    if (!item) continue;
+    found.push(item);
+    for (const blocker of item.blockers) pending.add(blocker);
   }
-  return [...found.values()].sort((a, b) => a.id.localeCompare(b.id, "en"));
+  return found.sort((a, b) => a.id.localeCompare(b.id, "en"));
 }
 /** Bind a group to the immutable contract and full current SDK-read source coordinates. */
 function groupTarget(digestValue: string, id: string, items: HandoffRevision[]): string { return digest({ digest: digestValue, id, items }); }
@@ -549,7 +555,7 @@ async function inputFile(value: unknown): Promise<unknown> {
 }
 /** Translate CLI globals into the same SDK context without shelling out or invoking git. */
 function commandOptions(ctx: CommandHandlerContext): HandoffOptions {
-  return { pmRoot: ctx.pm_root, client: ctx.sdk?.client, author: ctx.global.author ?? process.env.PM_AUTHOR, tokenBudget: ctx.options.tokenBudget === undefined ? undefined : Number(ctx.options.tokenBudget) };
+  return { pmRoot: ctx.pm_root, client: ctx.sdk?.client, author: ctx.global.author, tokenBudget: ctx.options.tokenBudget === undefined ? undefined : Number(ctx.options.tokenBudget) };
 }
 /** Register native structured TOON/JSON commands; expected refusals carry code and remedy at nonzero exit. */
 export function registerHandoffCommands(api: ExtensionApi): void {
