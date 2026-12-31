@@ -1,31 +1,43 @@
 # pm-brief
 
-`pm-brief` generates compact, deterministic project briefs for coding agents.
-It turns pm items into an execution-oriented summary: what to work on next,
-what is blocked, what context is stale, and which pm updates should be made.
-
-Project management is context management. `pm-brief` makes that practical when
-an agent needs a low-token handoff instead of a full project dump.
+`pm-brief` turns pm items into short briefs for coding agents. It shows what
+to work on next, what is blocked, and which context needs updating.
 
 ## Install
 
+Install [pm](https://www.npmjs.com/package/@unbrained/pm-cli) first. In an existing
+pm project, run `pm package install npm:pm-brief --project`.
+
+Open a new terminal in a folder outside any pm project and any Git repository, and use it for every block. The demo works as `agent-a`, so the first line drops your own pm settings in this terminal only.
+
 ```bash
-pm package install npm:pm-brief --project
+unset PM_PATH PM_AUTHOR
+mkdir pm-brief-demo && cd pm-brief-demo &&
+  pm init demo --author agent-a --defaults --agent-guidance skip &&
+  pm package install npm:pm-brief --project
 ```
 
-> The `npm:` prefix is required. A bare `pm package install pm-brief` resolves only a local
-> directory or a bundled alias, never the registry, and a
-> `github.com/unbraind/pm-brief` source cannot work either — pm copies a GitHub
-> source as-is without building it, and this repository does not commit `dist/`.
+To repeat the guide, delete the `pm-brief-demo` folder it made, open a new terminal and start again with this block.
+
+Use the `npm:` prefix to install from the registry. Bare names resolve local directories
+or bundled aliases. A GitHub install copies the source without building `dist/`.
 
 ## Usage
 
+Use Bash, Git and jq. Read each demo item's `id` from `pm create --json`.
+
+```bash
+task=$(pm create Task "Measure response time" --json | jq -er '.id')
+decision=$(pm create Decision "Use a cache" --json | jq -er '.id')
+alternative=$(pm create Decision "Tune the query" --json | jq -er '.id')
+```
+
 ```bash
 pm brief
-pm brief prompt --focus pm-1234 --max-tokens 2500
+pm brief prompt --focus "$task" --max-tokens 2500
 pm brief --max-tokens 4000 --format markdown
 pm brief --dependency-order --format slack
-pm brief --focus pm-1234 --include-closed --format json
+pm brief --focus "$task" --include-closed --format json
 pm brief --include-history --format slack
 pm brief --focus type:Decision --format json
 pm brief prompt --include-history --history-limit 20
@@ -34,8 +46,7 @@ pm brief next --count 5 --format json
 pm brief next --count 5 --explain --format text
 pm brief stale --days 7
 pm brief since 7d
-pm brief since 2026-07-20 --format json
-pm brief since 2026-07-20T00:00:00Z --until 2026-07-22 --by alice
+pm brief since 7d --format json
 ```
 
 ## Commands
@@ -56,7 +67,6 @@ pm brief since 2026-07-20T00:00:00Z --until 2026-07-22 --by alice
 - `--focus` highlights specific item ids, or `type:Type` to highlight every item of a type (repeatable or comma-separated).
 - `--include-history` adds a Recent Activity section sourced from `pm activity` to briefs and prompts; `--history-limit` controls the entry count (default 10).
 - `--format` renders `markdown` (default), `json` for machine-readable briefs, or `slack` for Slack-formatted briefs.
-- `pm brief next --explain` adds transparent score and dependency signals for each ranked item.
 - `pm brief` emits a `Brief Insights` section when focus ids are missing, closed focus items are excluded, or active filters hide all open work.
 - `--explain` on `pm brief next` includes compact ranking evidence such as unblockability, stale age, dependency fanout, release/deadline proximity, and linked docs/files.
 - `--confidence` on `pm brief next` includes the confidence score behind each recommendation.
@@ -90,7 +100,7 @@ selected rendering again if callers change format or modify the returned object.
 `budget.estimatedTokens` measures the rendering chosen at build time, including
 its own digit count and trailing newline, using the SDK UTF-8 byte estimator. An unchanged ordinary tracker that already fits keeps its
 sections and fields; only the estimate disclosure can differ from older versions.
-See [budget evidence and recovery](docs/brief-budget.md) for the regression matrix.
+See [budget evidence and recovery](https://github.com/unbraind/pm-brief/blob/main/docs/brief-budget.md) for the regression matrix.
 
 Next-work recommendations exclude items with unresolved prerequisites, including
 reverse `blocks` edges and missing targets. Held work remains visible in explicit
@@ -103,7 +113,7 @@ filters; library callers can supply `BriefOptions.statusRegistry` from
 registries use SDK core defaults plus the legacy terminal `done` spelling, so
 custom terminal names need their registry. An explicitly configured `done` role
 takes precedence over that compatibility fallback. Native disclosure reads the
-workspace registry too. See [relationship readiness](docs/relationship-readiness.md)
+workspace registry too. See [relationship readiness](https://github.com/unbraind/pm-brief/blob/main/docs/relationship-readiness.md)
 for the graph-shape matrix.
 
 ## Agent Brief Contents
@@ -132,13 +142,8 @@ agent needs executable context rather than a full project dump.
 
 ### Delta briefs (`pm brief since`)
 
-`pm brief since <checkpoint>` produces a token-budgeted **delta brief**: a
-categorized summary of what changed since a checkpoint, instead of a full
-project re-read. It is purpose-built for the multi-agent merge workflow — when
-an agent resumes a project after other agents worked in parallel branches and
-merged, it should orient on *what changed*, not re-read everything. Project
-management is context management, and a delta brief is the smallest context
-that captures the difference.
+`pm brief since <checkpoint>` groups changes since a checkpoint within a token
+budget. Use it when resuming work after agents merge their branches.
 
 **Checkpoint formats** (lower bound, passed to `pm activity --from`):
 
@@ -150,7 +155,7 @@ that captures the difference.
 **Filters:**
 
 - `--until <checkpoint>` — upper bound (passed to `pm activity --to`).
-- `--author <name>` — only include changes by this author.
+- `--by <name>` — only include changes by this author.
 - `--limit <n>` — max activity entries to scan (default 1000, clamped 1–5000).
 
 **Budget & shape:**
@@ -167,22 +172,23 @@ first): Created · Closed · Canceled · Reopened · Status changes (incl. *star
 (notes + comments) · Other. Items are ranked by change kind, then current
 priority, then recency, then id for a fully deterministic order.
 
-**Use case — multi-agent merge re-orientation:** after merging parallel
-branches that touched the pm tracker, run `pm brief since <last-sync>` to get a
-precise list of created / closed / reprioritized / re-blocked items and new
-notes, so the resuming agent can update its plan without re-reading the whole
-workspace. The brief ends with a `## Refresh` block showing the exact command
-that reproduces it.
+After merging, use the last sync time as the checkpoint. The `## Refresh`
+block gives the command to reproduce the brief.
 
 ### Pre-merge collision preview (`pm brief diverge`)
 
-`pm brief since` is the *post*-merge half of the multi-agent workflow. `pm brief
-diverge [base]` is the *pre*-merge half: it answers "which pm items did both
-branches touch, and will the field-aware merge driver resolve them cleanly?"
-before you run `git merge` — rather than after, when `pm merge reconcile` is
-repairing the damage. It is the only `pm brief` command that needs Git. In a
-tracker without Git, several writers share one state, so there is nothing to
-compare before a merge; `pm brief since <checkpoint>` shows what the others changed.
+`pm brief diverge [base]` uses Git to show which items both branches changed
+and whether the merge driver can combine them. In a shared tracker without
+Git, use `pm brief since <checkpoint>` to see changes by other writers.
+
+This block creates the demo's Git refs.
+
+```bash
+git init -b main
+git add .agents/pm/tasks .agents/pm/decisions .agents/pm/history
+git -c commit.gpgsign=false -c user.name=agent-a -c user.email=agent-a@example.invalid commit -m "Save demo baseline"
+git branch feat/other
+```
 
 ```bash
 pm brief diverge                                  # HEAD vs origin/HEAD (else main, else master)
@@ -256,17 +262,10 @@ The brief then compares the unfinished items and says
 
 ### Post-merge duplicate sweep (`pm brief duplicates`)
 
-`pm brief diverge` closes the *pre*-merge gap. There is still one hole it cannot
-reach: two agents who each create a **new** item on their own branch both land
-cleanly on `main` — the field-aware merge driver is deliberately conflict-free
-for that — and neither create-time duplicate advisory can see the other, because
-the other item does not exist in that branch's tracker yet. `main` now holds two
-items for one problem and nothing ever flags it.
-
-`pm brief duplicates` is the post-merge sweep that closes that loop. It enumerates
-the merged tracker, compares all items with the shared SDK similarity search (it
-scores a pair like the advisory of `pm create`, so the two agree exactly), and
-ranks the pairs by score.
+`pm brief duplicates` finds near-duplicate items after a merge. Two agents can
+create separate items with the same intent on parallel branches. Both items merge
+cleanly, and the create-time advisory could only see each agent's own tracker.
+The sweep ranks pairs using the same SDK similarity score as `pm create`.
 
 ```bash
 pm brief duplicates                                  # default threshold 0.6, all statuses
@@ -421,7 +420,7 @@ compaction. Command-local selection limits and document budgets still apply.
 
 ### Adoption recipe
 
-1. Pin the development SDK to 2026.10.13 and align the peer and manifest floor.
+1. Align the SDK peer and manifest requirements.
 2. Declare `read_output: { row_keys: [...] }` on readers only; use actual,
    non-overlapping array or object-map paths, or `[]` for a singleton.
 3. Return a structured object. Keep raw document rendering on its ordinary
@@ -434,22 +433,27 @@ compaction. Command-local selection limits and document budgets still apply.
 
 ## Acknowledged handoff contracts
 
-`pm brief handoff` records what each receiving agent understood against exact
-item content revisions. A packet includes explicit questions, unresolved
-assumptions, required evidence and the transitive declared blocker closure.
-A changed blocker, source item or evidence item invalidates its old receipts.
-Two receivers append independent receipts to the same tracker; identical retries
-by the same author add nothing. Claims continue to own work ownership.
+`pm brief handoff` records each receiver's understanding of exact item revisions.
+A packet includes questions, assumptions, required evidence and transitive blockers.
+Changes to those items invalidate old receipts. Each receiver has independent
+receipts, and identical retries add nothing. Use claims to assign work.
+
+This block prepares a contract for the demo task.
 
 ```sh
-# Set an explicit identity for each sender or receiver.
-export PM_AUTHOR=sender
-# Replace the focus/evidence item ids in docs/examples/handoff.json.
-pm brief handoff preview --input docs/examples/handoff.json --json
-pm brief handoff create --input docs/examples/handoff.json --json
-# Save the returned id and digest. Then write response.json, as shown below.
-PM_AUTHOR=receiver-a pm brief handoff ack <packet-id> --input response.json --json
-pm brief handoff show <packet-id> --receiver receiver-a
+jq -n --arg task "$task" '{focus:[$task],questions:[{id:"fixture",text:"Which fixture will you use?"}],assumptions:[],requiredEvidence:[]}' > handoff.json
+```
+
+The demo author plays both roles. Send the packet ID and digest to a real
+receiver, who replies under their own author.
+
+```sh
+pm brief handoff preview --input handoff.json --json
+pm brief handoff create --input handoff.json --json > packet.json
+packet=$(jq -er '.id' packet.json)
+jq '{digest,questions:{fixture:"I will use the public tracker fixture."},assumptions:{},evidence:{}}' packet.json > response.json
+pm brief handoff ack "$packet" --input response.json --json
+pm brief handoff show "$packet"
 ```
 
 A receiver supplies every obligation id, including evidence that is still missing:
@@ -465,9 +469,10 @@ A receiver supplies every obligation id, including evidence that is still missin
 
 Every collection is explicit; use `[]` in contracts and `{}` in responses when
 there are no obligations. Each input collection has at most 32 entries; the
-blocker/evidence closure has at most 64 items. Keys use ASCII letters, digits,
-dots, underscores or hyphens and start with a letter or digit. Obligation and actor
-keys have at most 128 characters; native item identifiers retain their full length. Obligation text and evidence references have at most 2,000 code units.
+blocker/evidence closure has at most 64 items. Keys start with an ASCII letter or digit
+and allow dots, underscores and hyphens. Authors also allow `@`, `:` and `+`.
+Obligation keys and authors have at most 128 characters. Native item IDs retain
+their full length. Obligation text and evidence references have at most 2,000 code units.
 Native source titles and blocker references retain their full text under the aggregate budget.
 Native TOON is the default; `--json` uses the host's
 structured JSON output. The default conservative output ceiling is 4,000 tokens,
@@ -499,37 +504,40 @@ certified full-corpus snapshots, not a transaction spanning arbitrary source wri
 
 The SDK exports `previewHandoff`, `createHandoff`, `acknowledgeHandoff`,
 `inspectHandoff`, their typed contracts, and `HandoffError` (`code`, `remedy`).
-Pass `{ pmRoot, author, tokenBudget? }`, optionally with the active native `PmClient`.
+Pass `{ pmRoot, author?, tokenBudget? }`, optionally with the active native `PmClient`.
+The explicit author takes precedence over `PM_AUTHOR` and the project default.
 CLI expected refusals exit 2 (3 for a stale packet), with a stable `handoff_<code>`
 JSON category and a `required` remedy.
 Categories cover invalid input, identity, missing packets/items, response coverage,
 integrity, budget and tracker reads. Validation and budget checks precede writes.
 The commands never change source items or claims; `preview` and `show` are read-only.
 
-This complements [pm-context](https://github.com/unbraind/pm-context)'s
-context delivery/usage receipts and the [since-delta candidate](https://github.com/unbraind/pm-context/pull/164)
-(`feat/since-delta-pack`)
-(`pm context-pack since --from <timestamp>` or `--cursor <cursor>`). That candidate
-owns cursor progress, changed-context selection and omission receipts. Use its delta to
-refresh changed context, then repair existing receiver understanding here. No history delta engine
-is duplicated. pm-memory continues to own standing knowledge; `brief prompt`
-continues to generate prose. See the [contract example](docs/examples/handoff.json).
+[pm-context](https://github.com/unbraind/pm-context) records context delivery and usage.
+Its [since-delta candidate](https://github.com/unbraind/pm-context/pull/164)
+(`feat/since-delta-pack`) selects changed context and tracks cursors and omissions
+(`pm context-pack since --from <timestamp>` or `--cursor <cursor>`). Refresh
+context there before repairing the handoff here. Use pm-memory for standing
+knowledge and `brief prompt` for prose. See the [contract example](https://github.com/unbraind/pm-brief/blob/main/docs/examples/handoff.json).
 
 ## Handoff repair deltas
 
-`brief handoff repair <packet-id> --receiver <agent>` returns only groups whose
-sources changed since that receiver's last acknowledgment. `--receiver` defaults
-to the active author. Each focus item is one obligation group, scoped to its
-transitive declared blockers. Evidence requirements belong to each focus closure
-that contains their item; evidence outside every focus closure gets its own group.
-The existing contract has no per-question scope, so questions and assumptions
-conservatively apply to every focus group. A shared blocker can affect several
-groups. A 50-row packet with 25 independent focus/dependency pairs returns one
-group when one dependency changes, preserving the other 24 acknowledgments.
+`brief handoff repair <packet-id> --receiver <agent>` returns groups changed
+since that receiver's last acknowledgment. The receiver defaults to the active
+author. Each focus item groups its transitive blockers and their evidence.
+Evidence outside those groups gets its own group. Questions and assumptions
+apply to every focus group. One changed dependency in 25 independent groups
+leaves 24 acknowledgments valid.
+
+Change the demo source for the receiver.
 
 ```sh
-PM_AUTHOR=receiver-a pm brief handoff repair <packet-id> --json
-PM_AUTHOR=receiver-a pm brief handoff renew <packet-id> --input renewal.json --json
+pm update "$task" --actual-result "Median response time fell from 90 ms to 60 ms"
+```
+
+```sh
+pm brief handoff repair "$packet" --json > repair.json
+jq '{digest,groups:[.groups[] | {id,target,questions:{fixture:"I reviewed the updated measurement."},assumptions:{},evidence:{}}]}' repair.json > renewal.json
+pm brief handoff renew "$packet" --input renewal.json --json
 ```
 
 The delta includes changed source coordinates, current obligation text, affected
@@ -594,23 +602,27 @@ The SDK releases only its owned lease, last. Arbitrary source writers do not joi
 this lease: sources are rechecked after append, and a raced renewal refuses stale;
 its historical comment cannot validate the newer revision. A later edit after the
 final verified read appears on the next repair read. See the
-[complete example](docs/examples/handoff-repair.md) and
-[validation evidence](docs/handoff-repair-validation.md).
+[complete example](https://github.com/unbraind/pm-brief/blob/main/docs/examples/handoff-repair.md) and
+[validation evidence](https://github.com/unbraind/pm-brief/blob/main/docs/handoff-repair-validation.md).
 
 ## Decision follow-through briefs
-
-```bash
-pm brief observation measurement-id --json
-pm brief follow-through decision-id
-pm brief follow-through decision-id --json --token-budget 1500
-```
 
 Follow declared consequences after a choice has been explicitly adopted. Store a
 version 1 `brief_follow_through` object on a native `Decision`, using native
 `pm update --field brief_follow_through='<json>'` (or the SDK custom-field
 options). The extension registers this optional field. The object contains an
 explicit `adopted` boolean and 1–128 outcomes, each with a unique `id`, `expected`
-text, `observations` and `actions`. See the [complete example](docs/examples/follow-through.md).
+text, `observations` and `actions`. See the [complete example](https://github.com/unbraind/pm-brief/blob/main/docs/examples/follow-through.md).
+
+Use the demo measurement to support the cache decision:
+
+```bash
+pm brief observation "$task" --json > observation.json
+outcomes=$(jq -c --arg task "$task" '{version:1,adopted:true,outcomes:[{id:"latency",expected:"Lower response time",observations:[{item:$task,revision,verdict:"observed"}],actions:[]}]}' observation.json)
+pm update "$decision" --field "brief_follow_through=$outcomes"
+pm brief follow-through "$decision"
+pm brief follow-through "$decision" --json --token-budget 1500
+```
 
 An observation is an explicit `{item, revision, verdict}` judgement: `observed`
 or `contradicted`. Read its revision with `brief observation`, review that item's
@@ -680,8 +692,8 @@ adoption; pm-review owns review judgments; pm-evidence owns source citations.
 ## Decision alternatives digest
 
 ```bash
-pm brief alternatives pm-proposal-a pm-proposal-b --token-budget 4000
-pm brief alternatives pm-proposal-a pm-proposal-b --json
+pm brief alternatives "$decision" "$alternative" --token-budget 4000
+pm brief alternatives "$decision" "$alternative" --json
 ```
 
 Select 2–32 distinct exact item IDs, including terminal items when useful. The
@@ -742,7 +754,7 @@ certification runs before comparison; incomplete or corrupt reads refuse. Typed
 refusals are `invalid` (correct IDs/budget), `missing` (check exact IDs), `tracker`
 (run `pm health` and resolve source reads), and `budget` (increase budget or select
 fewer items). CLI refusals exit 2 and retain `alternatives_<code>` and a remedy in
-the host's expected-error contract. See the [worked example](docs/examples/alternatives.md).
+the host's expected-error contract. See the [worked example](https://github.com/unbraind/pm-brief/blob/main/docs/examples/alternatives.md).
 
 ## Stakeholder disclosure profiles
 
@@ -752,7 +764,6 @@ JSON. This is a read-only operation and does not require git:
 ```bash
 pm brief disclose --audience public
 pm --json brief disclose --audience external --dry-run
-pm --json brief disclose --policy disclosure.json --token-budget 8000
 ```
 
 | Audience | Permitted brief fields |
@@ -771,8 +782,9 @@ and labels before sharing them.
 
 Policies can only narrow a profile. For example, `disclosure.json`:
 
-```json
-{"profile":"public","exclude":["focus.*.title","next.*.title","decisionsNeeded.*.title"]}
+```bash
+printf '%s\n' '{"profile":"public","exclude":["focus.*.title","next.*.title","decisionsNeeded.*.title"]}' > disclosure.json
+pm --json brief disclose --policy disclosure.json --token-budget 8000
 ```
 
 Only `profile` and `exclude` are accepted. Unknown keys, audiences or field
@@ -810,16 +822,16 @@ source selection. Rendering never silently drops manifest entries to fit.
 `invalid` (correct controls/input), `tracker` (resolve the incomplete/unreadable
 source), or `budget` (increase the ceiling or supply a smaller brief). CLI
 refusals exit 2 with `disclosure_<code>` and a remedy, without source text or
-nested error details. See the [worked example and public-tracker replay](docs/examples/disclosure.md).
+nested error details. See the [worked example and public-tracker replay](https://github.com/unbraind/pm-brief/blob/main/docs/examples/disclosure.md).
 
 ## Action prerequisite briefs
 
 Ask for one intended native action and one exact item before attempting it:
 
 ```sh
-pm brief action close project-123
-pm --json brief action close project-123 --request '{"input":{"reason":"Verified delivery"},"requiredEvidence":[{"kind":"docs","ref":"docs/results.md"}]}'
-pm brief action start-task project-123 --request '{"actor":"delivery-agent"}'
+pm brief action close "$task"
+pm --json brief action close "$task" --request '{"input":{"reason":"Verified delivery"},"requiredEvidence":[{"kind":"docs","ref":"docs/results.md"}]}'
+pm brief action start-task "$task" --request '{"actor":"agent-a"}'
 ```
 
 One call combines native command availability, SDK readiness and blocker
@@ -894,8 +906,8 @@ to replay. Native actions must revalidate current state, actor permissions and
 execution-time hooks themselves. There is no new import, export, sync, journal,
 checkpoint, idempotency-key or shared writer path.
 
-See the [worked example](docs/examples/action.md) and
-[validation evidence](docs/action-validation.md).
+See the [worked example](https://github.com/unbraind/pm-brief/blob/main/docs/examples/action.md) and
+[validation evidence](https://github.com/unbraind/pm-brief/blob/main/docs/action-validation.md).
 
 ## Without git
 

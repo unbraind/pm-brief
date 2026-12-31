@@ -1,0 +1,31 @@
+id: pm-brief-readme-walk
+title: Make the npm README runnable end to end
+description: "Run the published README in an empty project, repair the examples, and verify the edited walkthrough with a packed build."
+type: Issue
+status: closed
+priority: 2
+tags: []
+created_at: "2026-12-31T12:14:46.062Z"
+updated_at: "2026-12-31T13:26:20.237Z"
+closed_at: "2026-12-31T13:26:20.212Z"
+completed_at: "2026-12-31T13:26:20.212Z"
+author: codex-agent
+resolution: "One demo project with a simple setup, IDs taken from pm create, real pm commands throughout."
+expected_result: A new user can copy the commands one after the other.
+actual_result: "Walk with the packed build and without an author in the shell: 0 failures, last block 15."
+comments[7]{created_at,author,text}:
+  "2026-12-31T12:16:02.093Z",codex-agent,"The current published walk fails 18 commands across 8 of 10 blocks. Supply real items, Git refs and JSON inputs. Exercise the same project from install through handoff, decisions, disclosure and action previews."
+  "2026-12-31T12:25:54.424Z",codex-agent,"Published pm-brief and pm CLI 2026.12.31: 18 failures in 8 of 10 blocks. The run brief recorded 20 failures. The edited README completed all 16 blocks with zero failures using the archive from npm pack --ignore-scripts and a copy of the companion walk with no PM_AUTHOR. The demo uses top-level IDs from pm create --json, a Git baseline, and its own handoff, observation and disclosure JSON."
+  "2026-12-31T12:39:25.162Z",codex-agent,The demo now uses a fresh directory and an explicit tracker path. A scratch reproduction confirmed that implicit init refuses under a parent tracker and that explicit init creates the child while preserving the parent default. Relative delta windows cover the items created during the demo.
+  "2026-12-31T12:58:00.289Z",codex-agent,A scratch probe confirmed that an inherited PM_PATH can redirect commands despite a prior explicit init. The demo now uses a subshell wrapper with an explicit project path and clears inherited path and author values only within demo invocations.
+  "2026-12-31T13:07:08.364Z",codex-agent,"The packed walk with an inherited tracker and author passed all 15 blocks and left the other tracker byte-for-byte unchanged. The demo now resolves its absolute directory after entering it and scopes TMPDIR to that directory for pm, so a relative TMPDIR remains usable."
+  "2026-12-31T13:19:49.515Z",codex-agent,"The final walkthrough uses plain pm commands. Setup asks for a fresh terminal outside any pm project and clears PM_PATH and PM_AUTHOR once in that terminal. Removed the demo shell wrapper, tracker path overrides and temporary directory handling. The package code is unchanged in this revision."
+  "2026-12-31T13:21:15.358Z",codex-agent,The packed plain-command README walk completed all 15 blocks with zero failures and no inherited PM_AUTHOR. The quick packaging and package metadata tests passed all six cases. The README is shorter than the original in both words and bytes.
+files[1]{path,scope}:
+  README.md,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm pack --dry-run --ignore-scripts,project,codex-agent,"2026-12-31T12:20:14.363Z",local_mutation,docs/readme-walk
+docs[1]{path,scope}:
+  README.md,project
+close_reason: Every shell block of the README runs in a fresh demo project; the walk went from 18 failures to none.
+body: ""

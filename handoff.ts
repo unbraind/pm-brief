@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import { PmClient, acquireLock, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens, isPmCliExpectedError } from "@unbrained/pm-cli/sdk";
+import { PmClient, acquireLock, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens, isPmCliExpectedError, readSettings, resolveAuthorIdentity } from "@unbrained/pm-cli/sdk";
 import type { ListedItem } from "@unbrained/pm-cli/sdk";
 import type { CommandHandlerContext, ExtensionApi, FlagDefinition } from "@unbrained/pm-cli/sdk/authoring";
 
@@ -119,9 +119,10 @@ const ACK_PREFIX = "pm-brief.ack/v1 ";
 const RENEW_PREFIX = "pm-brief.renew/v1 ";
 const TAG = "pm-brief-handoff";
 const KEY = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+const ACTOR = /^[a-zA-Z0-9][a-zA-Z0-9._@:+-]{0,127}$/;
 
 /** Refuse malformed or excessive agent input without leaking its raw value. */
-function invalid(): never { throw new HandoffError("invalid", "Invalid handoff input", "Supply the documented contract/response JSON: unique ASCII obligation/actor keys of 1-128 characters, native item identifiers using safe ASCII characters, nonempty obligation text/references up to 2000 code units, and collections of at most 32 entries"); }
+function invalid(): never { throw new HandoffError("invalid", "Invalid handoff input", "Supply the documented contract/response JSON: unique ASCII obligation keys of 1-128 characters, native item identifiers using safe ASCII characters, nonempty obligation text/references up to 2000 code units, and collections of at most 32 entries"); }
 /** Require a JSON record and reject arrays and null. */
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return invalid();
@@ -181,11 +182,18 @@ function canonical(value: unknown): string {
 function digest(value: unknown): string { return createHash("sha256").update(canonical(value)).digest("hex"); }
 /** Reuse the active host dispatcher when supplied; otherwise use the installed SDK in process. */
 function client(options: HandoffOptions): PmClient { return options.client ?? new PmClient({ pmRoot: options.pmRoot, author: options.author, noExtensions: true }); }
-/** Require explicit receiver/sender attribution rather than inventing an agent identity. */
-function author(options: HandoffOptions): string {
-  const value = options.author ?? process.env.PM_AUTHOR;
-  if (!value?.trim()) throw new HandoffError("identity", "Handoff mutations require an author", "Set PM_AUTHOR or supply author in the SDK options");
-  return key(value);
+/** Validate actor keys separately from obligation IDs so native email and harness names round-trip. */
+function actor(value: unknown): string {
+  if (typeof value !== "string" || !ACTOR.test(value)) throw new HandoffError("invalid", "Invalid handoff actor key", "Use 1–128 ASCII letters, digits, or . _ - @ : +, starting with a letter or digit");
+  return value;
+}
+/** Resolve the sender or receiver from the invocation, environment, or project settings. */
+async function author(options: HandoffOptions): Promise<string> {
+  const override = options.author?.trim() ?? (process.env.PM_AUTHOR?.trim() || undefined);
+  const value = override ?? (await readSettings(options.pmRoot)).author_default.trim();
+  if (!value) throw new HandoffError("identity", "This handoff command requires an author", "Set the project default author, pass --author on the CLI or author in the SDK, or set PM_AUTHOR");
+  try { return resolveAuthorIdentity(actor(value), undefined).author; }
+  catch { throw new HandoffError("identity", "Invalid handoff author", "Use a valid pm author of 1–128 characters without credentials"); }
 }
 /** Retry only native lock contention on reads and idempotent appends; never repeat a create. */
 async function retryLocked<T>(operation: () => Promise<T>): Promise<T> {
@@ -246,7 +254,7 @@ function requireFocus(contract: HandoffContract, items: ListedItem[]): void {
 }
 /** Generate a bounded packet from a certified tracker read without creating records or invoking git. */
 export async function previewHandoff(input: HandoffContract, options: HandoffOptions): Promise<HandoffPacket> {
-  const contract = parseHandoffContract(input); const sender = author(options); const items = await corpus(options);
+  const contract = parseHandoffContract(input); const sender = await author(options); const items = await corpus(options);
   requireFocus(contract, items);
   const document: HandoffDocument = { protocol: PROTOCOL, sender, createdAt: new Date().toISOString(), ...contract, items: revisions(contract, items) };
   return bounded({ id: "preview", digest: digest(document), contract: document, missingEvidence: missingEvidence(contract, items), estimatedTokenCeiling: 0 }, options);
@@ -279,7 +287,7 @@ function readPacket(id: string, items: ListedItem[]): { packet: HandoffPacket; s
       return { id: key(row.id, Infinity), revision: row.revision, title: string(row.title, Infinity), status: string(row.status, Infinity), blockers: row.blockers as string[] };
     });
     unique(items.map(row => row.id));
-    const document: HandoffDocument = { protocol: PROTOCOL, sender: key(raw.sender), createdAt: string(raw.createdAt), ...contract, items };
+    const document: HandoffDocument = { protocol: PROTOCOL, sender: actor(raw.sender), createdAt: string(raw.createdAt), ...contract, items };
     if (digest(document) !== stored.digest) throw new Error();
     return { source, packet: { id, digest: stored.digest as string, contract: document, missingEvidence: [], estimatedTokenCeiling: 0 } };
   } catch { throw new HandoffError("integrity", "Handoff artifact is malformed or has changed", "Create a new handoff packet from current items; never edit a stored contract body"); }
@@ -301,7 +309,7 @@ export async function inspectHandoff(id: string, options: HandoffOptions, receiv
 }
 /** Assess receipts using the same certified source snapshot used for recording coverage. */
 function handoffStatus(id: string, items: ListedItem[], options: HandoffOptions, receiver?: string): HandoffStatus {
-  if (receiver !== undefined) key(receiver);
+  if (receiver !== undefined) actor(receiver);
   const { packet, source } = readPacket(id, items);
   const stale = staleItems(packet, items); packet.missingEvidence = missingEvidence(packet.contract, items); bounded(packet, options);
   const receipts: HandoffReceipt[] = [];
@@ -309,7 +317,7 @@ function handoffStatus(id: string, items: ListedItem[], options: HandoffOptions,
     if (!comment.text.startsWith(ACK_PREFIX)) continue;
     try {
       const raw = record(JSON.parse(comment.text.slice(ACK_PREFIX.length))); const response = parseHandoffResponse(raw.response);
-      const who = key(raw.receiver); requireResponses(response, packet.contract);
+      const who = actor(raw.receiver); requireResponses(response, packet.contract);
       if (who !== comment.author || response.digest !== packet.digest) throw new Error();
       if (receiver !== undefined && who !== receiver) continue;
       const dependencies = readAcknowledgedGroups(raw.dependencies, packet, source);
@@ -320,7 +328,7 @@ function handoffStatus(id: string, items: ListedItem[], options: HandoffOptions,
 }
 /** Append an idempotent receiver receipt under the native comment lock; concurrent receivers never overwrite. */
 export async function acknowledgeHandoff(id: string, input: HandoffResponse, options: HandoffOptions): Promise<HandoffStatus> {
-  const receiver = author(options); const response = parseHandoffResponse(input);
+  const receiver = await author(options); const response = parseHandoffResponse(input);
   const items = await corpus(options);
   const before = handoffStatus(id, items, options, receiver);
   if (response.digest !== before.packet.digest || before.staleItems.length > 0) throw new HandoffError("stale", "The handoff no longer matches the receiver's snapshot", "Create and read a fresh packet, then respond against its digest and current blocker revisions");
@@ -444,7 +452,7 @@ function repairReceipts(source: ListedItem, packet: HandoffPacket, groups: (Hand
     try {
       const renewal = comment.text.startsWith(RENEW_PREFIX);
       const raw = record(JSON.parse(comment.text.slice(renewal ? RENEW_PREFIX.length : ACK_PREFIX.length)));
-      const who = key(raw.receiver);
+      const who = actor(raw.receiver);
       if (who !== comment.author) throw new Error();
       if (!renewal) {
         const response = parseHandoffResponse(raw.response); requireResponses(response, packet.contract);
@@ -497,12 +505,13 @@ function repairSnapshot(id: string, items: ListedItem[], options: HandoffOptions
   return { repair: bounded(repair, options), current };
 }
 /** Read a receiver-specific repair delta without writing or repeating unaffected obligations. */
-export async function inspectHandoffRepair(id: string, options: HandoffOptions, receiver = author(options)): Promise<HandoffRepair> {
-  return repairSnapshot(key(id, Infinity), await corpus(options), options, key(receiver)).repair;
+export async function inspectHandoffRepair(id: string, options: HandoffOptions, receiver?: string): Promise<HandoffRepair> {
+  const recipient = receiver === undefined ? await author(options) : actor(receiver);
+  return repairSnapshot(key(id, Infinity), await corpus(options), options, recipient).repair;
 }
 /** Serialize renewal planning through verification and let native ifAbsent perform the atomic append. */
 export async function renewHandoff(id: string, input: HandoffRenewal, options: HandoffOptions): Promise<HandoffRepair> {
-  key(id, Infinity); const receiver = author(options); const renewal = parseHandoffRenewal(input);
+  key(id, Infinity); const receiver = await author(options); const renewal = parseHandoffRenewal(input);
   let release: () => Promise<void>;
   try { release = await acquireLock(options.pmRoot, `brief-renew-${digest(id)}`, 300, receiver, false, true, 1000); }
   catch { throw new HandoffError("tracker", "Another receiver renewal holds the tracker lease", "Retry after the current writer finishes; inspect pm health if lease contention persists"); }
@@ -569,12 +578,12 @@ export function registerHandoffCommands(api: ExtensionApi): void {
       async run(ctx) {
         try {
           const options = commandOptions(ctx);
-          if (action === "repair") return await inspectHandoffRepair(key(ctx.args[0], Infinity), options, ctx.options.receiver === undefined ? author(options) : key(ctx.options.receiver));
+          if (action === "repair") return await inspectHandoffRepair(key(ctx.args[0], Infinity), options, ctx.options.receiver === undefined ? undefined : actor(ctx.options.receiver));
           if (action === "renew") return await renewHandoff(key(ctx.args[0], Infinity), parseHandoffRenewal(await inputFile(ctx.options.input)), options);
           if (action === "preview") return await previewHandoff(parseHandoffContract(await inputFile(ctx.options.input)), options);
           if (action === "create") return await createHandoff(parseHandoffContract(await inputFile(ctx.options.input)), options);
           if (action === "ack") return await acknowledgeHandoff(key(ctx.args[0], Infinity), parseHandoffResponse(await inputFile(ctx.options.input)), options);
-          return await inspectHandoff(key(ctx.args[0], Infinity), options, ctx.options.receiver === undefined ? undefined : key(ctx.options.receiver));
+          return await inspectHandoff(key(ctx.args[0], Infinity), options, ctx.options.receiver === undefined ? undefined : actor(ctx.options.receiver));
         } catch (error) {
           const refusal = error instanceof HandoffError ? error : new HandoffError("tracker", "Handoff operation could not complete", "Run pm health and check tracker permissions before retrying");
           throw createPmCliExpectedError(`handoff ${refusal.code}: ${refusal.message}. Remedy: ${refusal.remedy}`, { exitCode: refusal.code === "stale" ? 3 : 2, context: { code: `handoff_${refusal.code}`, required: refusal.remedy } });

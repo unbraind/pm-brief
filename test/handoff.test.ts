@@ -7,10 +7,10 @@ import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
-import { acquireLock, locateItem, PmClient } from "@unbrained/pm-cli/sdk";
+import { acquireLock, locateItem, PmClient, readSettings, writeSettings } from "@unbrained/pm-cli/sdk";
 import { activateExtensionForTest, runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
-import extension, { acknowledgeHandoff, createHandoff, inspectHandoff, previewHandoff, parseHandoffContract, parseHandoffResponse, HandoffError } from "../index.ts";
-import type { HandoffContract, HandoffOptions, HandoffPacket, HandoffResponse } from "../index.ts";
+import extension, { acknowledgeHandoff, createHandoff, inspectHandoff, inspectHandoffRepair, previewHandoff, parseHandoffContract, parseHandoffResponse, HandoffError } from "../index.ts";
+import type { HandoffContract, HandoffOptions, HandoffPacket, HandoffRepair, HandoffResponse, HandoffStatus } from "../index.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const workspace = await mkdtemp(join(tmpdir(), "brief-contract-"));
@@ -38,8 +38,11 @@ async function withBlockedHistory(pmRoot: string, action: () => Promise<void>): 
   } finally { await rm(history, { force: true }); await rename(saved, history); }
 }
 /** Run the real installed CLI in a directory whose PATH cannot resolve git. */
-function run(args: string[], author = "receiver-a") {
-  return spawnSync(process.execPath, [cli, "--pm-path", pmRoot, ...args], { cwd: workspace, env: { ...process.env, PM_AUTHOR: author, PATH: join(workspace, "bin"), GIT_CEILING_DIRECTORIES: dirname(workspace), HOME: join(workspace, "home") }, encoding: "utf8", timeout: testTime(180000) });
+function run(args: string[], author: string | null = "receiver-a") {
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: join(workspace, "bin"), GIT_CEILING_DIRECTORIES: dirname(workspace), HOME: join(workspace, "home") };
+  if (author === null) delete env.PM_AUTHOR;
+  else env.PM_AUTHOR = author;
+  return spawnSync(process.execPath, [cli, "--pm-path", pmRoot, ...args], { cwd: workspace, env, encoding: "utf8", timeout: testTime(180000) });
 }
 /** Launch independent receiver processes against the same tracker, without serializing their writes. */
 function concurrentAck(id: string, input: string, author: string): Promise<string> {
@@ -153,12 +156,21 @@ test("transitive cycles, inverse blocks and absent blocker targets are retained"
 test("invalid JSON contracts, identity, missing items and all response obligations refuse before writing", async () => {
   for (const value of [null, [], 1, {}, { ...contract, focus: [] }, { ...contract, focus: [focus, focus] }, { ...contract, focus: ["../bad"] }, { ...contract, questions: [{ id: "q", text: " " }] }, { ...contract, assumptions: [{ id: "x", text: "a" }, { id: "x", text: "b" }] }, { ...contract, requiredEvidence: [{ id: "e", item: focus, kind: "unknown", ref: "a" }] }, { ...contract, questions: new Array(33).fill({ id: "q", text: "a" }) }, { ...contract, questions: [{ id: "q", text: "x".repeat(2001) }] }]) assert.throws(() => parseHandoffContract(value), refusal("invalid"));
   for (const value of [null, {}, { digest: "bad", questions: {}, assumptions: {}, evidence: {} }, { digest: "a".repeat(64), questions: { bad: "" }, assumptions: {}, evidence: {} }, { digest: "a".repeat(64), questions: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`q${i}`, "a"])), assumptions: {}, evidence: {} }]) assert.throws(() => parseHandoffResponse(value), refusal("invalid"));
+  const settings = await readSettings(pmRoot);
+  await writeSettings(pmRoot, { ...settings, author_default: "" });
   const saved = process.env.PM_AUTHOR; delete process.env.PM_AUTHOR;
   try { await assert.rejects(createHandoff(contract, { pmRoot }), refusal("identity")); }
-  finally { if (saved !== undefined) process.env.PM_AUTHOR = saved; }
+  finally {
+    if (saved !== undefined) process.env.PM_AUTHOR = saved;
+    await writeSettings(pmRoot, settings);
+  }
   await assert.rejects(createHandoff({ ...contract, focus: ["handoff-missing"] }, options), refusal("missing"));
+  await assert.rejects(createHandoff(contract, { ...options, author: "bad/path" }), refusal("identity"));
+  await assert.rejects(previewHandoff(contract, { ...options, author: "agent:placeholder@example.invalid" }), refusal("identity"));
   await assert.rejects(inspectHandoff("handoff-missing", options), refusal("missing"));
   const packet = await createHandoff(contract, options); const answers = response(packet);
+  await assert.rejects(inspectHandoff(packet.id, options, "bad/path"), refusal("invalid"));
+  await assert.rejects(inspectHandoffRepair(packet.id, options, "bad/path"), refusal("invalid"));
   await assert.rejects(acknowledgeHandoff(packet.id, { ...answers, digest: "b".repeat(64) }, options), refusal("stale"));
   const wrongs: HandoffResponse[] = [{ ...answers, questions: {} }, { ...answers, assumptions: {} }, { ...answers, evidence: {} }, { ...answers, questions: { extra: "answer" } }];
   for (const wrong of wrongs) await assert.rejects(acknowledgeHandoff(packet.id, wrong, options), refusal("responses"));
@@ -204,6 +216,46 @@ test("real CLI create, preview, concurrent ack and show work without git in nati
   const toon = run(["brief", "handoff", "show", packet.id, "--receiver", "process-b", "--token-budget", "16000"]);
   assert.equal(toon.status, 0, toon.stderr || toon.stdout); assert.match(toon.stdout, /process-b/); assert.doesNotMatch(toon.stdout, /process-a/);
   const invalid = run(["--json", "brief", "handoff", "create", "--input", join(workspace, "absent.json")]); assert.equal(invalid.status, 2); assert.match(invalid.stderr + invalid.stdout, /Remedy/); assert.match(invalid.stderr + invalid.stdout, /handoff_invalid/);
+});
+
+test("the project author attributes handoff writes and selects the repair receiver", async () => {
+  const settings = await readSettings(pmRoot);
+  const projectAuthor = "project-agent+demo@example.invalid";
+  await writeSettings(pmRoot, { ...settings, author_default: projectAuthor });
+  /** Run a handoff command with no environment override unless one is supplied. */
+  function handoff<T>(args: string[], author: string | null = null): T {
+    const result = run(["--json", "brief", "handoff", ...args, "--token-budget", "16000"], author);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout) as T;
+  }
+  try {
+    const item = (await client.create({ title: "Verify project default attribution", type: "Task" })).item.id;
+    const input = join(workspace, "default-author.json");
+    const draft: HandoffContract = { focus: [item], questions: [], assumptions: [], requiredEvidence: [] };
+    await writeFile(input, JSON.stringify(draft));
+
+    const preview = ["preview", "--input", input];
+    assert.equal(handoff<HandoffPacket>(preview).contract.sender, projectAuthor);
+    assert.equal(handoff<HandoffPacket>(preview, "").contract.sender, projectAuthor);
+    assert.equal(handoff<HandoffPacket>(preview, "harness:codex").contract.sender, "harness:codex");
+    assert.equal(handoff<HandoffPacket>([...preview, "--author", "flag-agent"], "env-agent").contract.sender, "flag-agent");
+    const packet = handoff<HandoffPacket>(["create", "--input", input]);
+    assert.equal(packet.contract.sender, projectAuthor);
+    await writeFile(input, JSON.stringify(response(packet)));
+    const status = handoff<HandoffStatus>(["ack", packet.id, "--input", input]);
+    assert.equal(status.receipts[0].receiver, projectAuthor);
+    assert.equal(handoff<HandoffStatus>(["show", packet.id, "--receiver", projectAuthor]).receipts.length, 1);
+
+    await client.update(item, { body: "A new source revision" });
+    const repair = handoff<HandoffRepair>(["repair", packet.id]);
+    assert.equal(repair.receiver, projectAuthor);
+    assert.equal(repair.groups.length, 1);
+    const [{ id, target }] = repair.groups;
+    await writeFile(input, JSON.stringify({ digest: repair.digest, groups: [{ id, target, questions: {}, assumptions: {}, evidence: {} }] }));
+    assert.deepEqual(handoff<HandoffRepair>(["renew", packet.id, "--input", input]).groups, []);
+  } finally {
+    await writeSettings(pmRoot, settings);
+  }
 });
 
 test("registered command refusals remain expected errors with remedies", async () => {
