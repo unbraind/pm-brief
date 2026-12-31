@@ -6,13 +6,14 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-31T12:14:46.062Z"
-updated_at: "2026-12-31T12:58:03.937Z"
+updated_at: "2026-12-31T13:07:14.098Z"
 author: codex-agent
-comments[4]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-31T12:16:02.093Z",codex-agent,"The current published walk fails 18 commands across 8 of 10 blocks. Supply real items, Git refs and JSON inputs. Exercise the same project from install through handoff, decisions, disclosure and action previews."
   "2026-12-31T12:25:54.424Z",codex-agent,"Published pm-brief and pm CLI 2026.12.31: 18 failures in 8 of 10 blocks. The run brief recorded 20 failures. The edited README completed all 16 blocks with zero failures using the archive from npm pack --ignore-scripts and a copy of the companion walk with no PM_AUTHOR. The demo uses top-level IDs from pm create --json, a Git baseline, and its own handoff, observation and disclosure JSON."
   "2026-12-31T12:39:25.162Z",codex-agent,The demo now uses a fresh directory and an explicit tracker path. A scratch reproduction confirmed that implicit init refuses under a parent tracker and that explicit init creates the child while preserving the parent default. Relative delta windows cover the items created during the demo.
   "2026-12-31T12:58:00.289Z",codex-agent,A scratch probe confirmed that an inherited PM_PATH can redirect commands despite a prior explicit init. The demo now uses a subshell wrapper with an explicit project path and clears inherited path and author values only within demo invocations.
+  "2026-12-31T13:07:08.364Z",codex-agent,"The packed walk with an inherited tracker and author passed all 15 blocks and left the other tracker byte-for-byte unchanged. The demo now resolves its absolute directory after entering it and scopes TMPDIR to that directory for pm, so a relative TMPDIR remains usable."
 files[1]{path,scope}:
   README.md,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:

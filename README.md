@@ -13,9 +13,9 @@ The demo uses Bash, Git, jq and mktemp. `demo_pm` runs pm with the demo tracker 
 ```bash
 demo_pm() (
   unset PM_PATH PM_AUTHOR
-  command pm --pm-path "${demo:?Run the demo setup first}/.agents/pm" "$@"
+  TMPDIR="${demo:?Run the demo setup first}" command pm --pm-path "$demo/.agents/pm" "$@"
 )
-demo=$(mktemp -d) && cd "$demo" &&
+demo=$(mktemp -d) && cd "$demo" && demo=$PWD &&
   demo_pm init demo --author agent-a --defaults --agent-guidance skip &&
   demo_pm package install npm:pm-brief --project
 ```
