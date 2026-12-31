@@ -8,7 +8,7 @@ to work on next, what is blocked, and which context needs updating.
 Install [pm](https://www.npmjs.com/package/@unbrained/pm-cli) first. In an existing
 pm project, run `pm package install npm:pm-brief --project`.
 
-Open a new terminal in a folder that does not belong to a pm project, and use it for every block. The demo works as `agent-a`, so the first line drops your own pm settings in this terminal only.
+Open a new terminal in a folder outside any pm project and any Git repository, and use it for every block. The demo works as `agent-a`, so the first line drops your own pm settings in this terminal only.
 
 ```bash
 unset PM_PATH PM_AUTHOR
@@ -17,7 +17,7 @@ mkdir pm-brief-demo && cd pm-brief-demo &&
   pm package install npm:pm-brief --project
 ```
 
-To repeat the guide, delete the folder and start again with this block.
+To repeat the guide, delete the `pm-brief-demo` folder it made, open a new terminal and start again with this block.
 
 Use the `npm:` prefix to install from the registry. Bare names resolve local directories
 or bundled aliases. A GitHub install copies the source without building `dist/`.
