@@ -6,10 +6,10 @@ to work on next, what is blocked, and which context needs updating.
 ## Install
 
 Install [pm](https://www.npmjs.com/package/@unbrained/pm-cli) first. The examples
-use Bash, Git and jq. This block prepares an empty project for the demo.
+use Bash, Git, jq and mktemp. This block prepares an empty demo project.
 
 ```bash
-mkdir pm-brief-demo && cd pm-brief-demo && pm init demo --author agent-a --defaults --agent-guidance skip
+cd "$(mktemp -d)" && pm init demo --pm-path "$PWD/.agents/pm" --author agent-a --defaults --agent-guidance skip
 ```
 
 In the initialized demo or your own pm project, install the package:
@@ -46,8 +46,7 @@ pm brief next --count 5 --format json
 pm brief next --count 5 --explain --format text
 pm brief stale --days 7
 pm brief since 7d
-pm brief since 2026-07-20 --format json
-pm brief since 2026-07-20T00:00:00Z --until 2026-07-22 --by agent-a
+pm brief since 7d --format json
 ```
 
 ## Commands
@@ -471,9 +470,10 @@ A receiver supplies every obligation id, including evidence that is still missin
 
 Every collection is explicit; use `[]` in contracts and `{}` in responses when
 there are no obligations. Each input collection has at most 32 entries; the
-blocker/evidence closure has at most 64 items. Keys use ASCII letters, digits,
-dots, underscores or hyphens and start with a letter or digit. Obligation and actor
-keys have at most 128 characters; native item identifiers retain their full length. Obligation text and evidence references have at most 2,000 code units.
+blocker/evidence closure has at most 64 items. Keys start with an ASCII letter or digit
+and allow dots, underscores and hyphens. Authors also allow `@`, `:` and `+`.
+Obligation keys and authors have at most 128 characters. Native item IDs retain
+their full length. Obligation text and evidence references have at most 2,000 code units.
 Native source titles and blocker references retain their full text under the aggregate budget.
 Native TOON is the default; `--json` uses the host's
 structured JSON output. The default conservative output ceiling is 4,000 tokens,

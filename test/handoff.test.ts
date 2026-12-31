@@ -165,6 +165,7 @@ test("invalid JSON contracts, identity, missing items and all response obligatio
     await writeSettings(pmRoot, settings);
   }
   await assert.rejects(createHandoff({ ...contract, focus: ["handoff-missing"] }, options), refusal("missing"));
+  await assert.rejects(createHandoff(contract, { ...options, author: "bad/path" }), refusal("identity"));
   await assert.rejects(inspectHandoff("handoff-missing", options), refusal("missing"));
   const packet = await createHandoff(contract, options); const answers = response(packet);
   await assert.rejects(acknowledgeHandoff(packet.id, { ...answers, digest: "b".repeat(64) }, options), refusal("stale"));
@@ -216,7 +217,8 @@ test("real CLI create, preview, concurrent ack and show work without git in nati
 
 test("the project author attributes handoff writes and selects the repair receiver", async () => {
   const settings = await readSettings(pmRoot);
-  await writeSettings(pmRoot, { ...settings, author_default: "project-agent" });
+  const projectAuthor = "project-agent+demo@example.invalid";
+  await writeSettings(pmRoot, { ...settings, author_default: projectAuthor });
   /** Run a handoff command with no environment override unless one is supplied. */
   function handoff<T>(args: string[], author: string | null = null): T {
     const result = run(["--json", "brief", "handoff", ...args, "--token-budget", "16000"], author);
@@ -230,18 +232,20 @@ test("the project author attributes handoff writes and selects the repair receiv
     await writeFile(input, JSON.stringify(draft));
 
     const preview = ["preview", "--input", input];
-    assert.equal(handoff<HandoffPacket>(preview).contract.sender, "project-agent");
-    assert.equal(handoff<HandoffPacket>(preview, "env-agent").contract.sender, "env-agent");
+    assert.equal(handoff<HandoffPacket>(preview).contract.sender, projectAuthor);
+    assert.equal(handoff<HandoffPacket>(preview, "").contract.sender, projectAuthor);
+    assert.equal(handoff<HandoffPacket>(preview, "harness:codex").contract.sender, "harness:codex");
     assert.equal(handoff<HandoffPacket>([...preview, "--author", "flag-agent"], "env-agent").contract.sender, "flag-agent");
     const packet = handoff<HandoffPacket>(["create", "--input", input]);
-    assert.equal(packet.contract.sender, "project-agent");
+    assert.equal(packet.contract.sender, projectAuthor);
     await writeFile(input, JSON.stringify(response(packet)));
     const status = handoff<HandoffStatus>(["ack", packet.id, "--input", input]);
-    assert.equal(status.receipts[0].receiver, "project-agent");
+    assert.equal(status.receipts[0].receiver, projectAuthor);
+    assert.equal(handoff<HandoffStatus>(["show", packet.id, "--receiver", projectAuthor]).receipts.length, 1);
 
     await client.update(item, { body: "A new source revision" });
     const repair = handoff<HandoffRepair>(["repair", packet.id]);
-    assert.equal(repair.receiver, "project-agent");
+    assert.equal(repair.receiver, projectAuthor);
     assert.equal(repair.groups.length, 1);
     const [{ id, target }] = repair.groups;
     await writeFile(input, JSON.stringify({ digest: repair.digest, groups: [{ id, target, questions: {}, assumptions: {}, evidence: {} }] }));
