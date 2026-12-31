@@ -8,12 +8,16 @@ to work on next, what is blocked, and which context needs updating.
 Install [pm](https://www.npmjs.com/package/@unbrained/pm-cli) first. In an existing
 pm project, run `pm package install npm:pm-brief --project`.
 
-The examples use Bash, Git, jq and mktemp. This block prepares the demo project.
+The demo uses Bash, Git, jq and mktemp. `demo_pm` runs pm with the demo tracker and author.
 
 ```bash
+demo_pm() (
+  unset PM_PATH PM_AUTHOR
+  command pm --pm-path "${demo:?Run the demo setup first}/.agents/pm" "$@"
+)
 demo=$(mktemp -d) && cd "$demo" &&
-  pm init demo --pm-path "$PWD/.agents/pm" --author agent-a --defaults --agent-guidance skip &&
-  pm package install npm:pm-brief --project
+  demo_pm init demo --author agent-a --defaults --agent-guidance skip &&
+  demo_pm package install npm:pm-brief --project
 ```
 
 Use the `npm:` prefix to install from the registry. Bare names resolve local directories
@@ -21,30 +25,29 @@ or bundled aliases. A GitHub install copies the source without building `dist/`.
 
 ## Usage
 
-This block prepares the demo items. It takes each `id` from the JSON returned
-by `pm create`.
+Prepare the demo items using each `id` returned by `pm create --json`.
 
 ```bash
-task=$(pm create Task "Measure response time" --json | jq -er '.id')
-decision=$(pm create Decision "Use a cache" --json | jq -er '.id')
-alternative=$(pm create Decision "Tune the query" --json | jq -er '.id')
+task=$(demo_pm create Task "Measure response time" --json | jq -er '.id')
+decision=$(demo_pm create Decision "Use a cache" --json | jq -er '.id')
+alternative=$(demo_pm create Decision "Tune the query" --json | jq -er '.id')
 ```
 
 ```bash
-pm brief
-pm brief prompt --focus "$task" --max-tokens 2500
-pm brief --max-tokens 4000 --format markdown
-pm brief --dependency-order --format slack
-pm brief --focus "$task" --include-closed --format json
-pm brief --include-history --format slack
-pm brief --focus type:Decision --format json
-pm brief prompt --include-history --history-limit 20
-pm brief next --count 5 --dependency-order --explain --confidence
-pm brief next --count 5 --format json
-pm brief next --count 5 --explain --format text
-pm brief stale --days 7
-pm brief since 7d
-pm brief since 7d --format json
+demo_pm brief
+demo_pm brief prompt --focus "$task" --max-tokens 2500
+demo_pm brief --max-tokens 4000 --format markdown
+demo_pm brief --dependency-order --format slack
+demo_pm brief --focus "$task" --include-closed --format json
+demo_pm brief --include-history --format slack
+demo_pm brief --focus type:Decision --format json
+demo_pm brief prompt --include-history --history-limit 20
+demo_pm brief next --count 5 --dependency-order --explain --confidence
+demo_pm brief next --count 5 --format json
+demo_pm brief next --count 5 --explain --format text
+demo_pm brief stale --days 7
+demo_pm brief since 7d
+demo_pm brief since 7d --format json
 ```
 
 ## Commands
@@ -65,7 +68,6 @@ pm brief since 7d --format json
 - `--focus` highlights specific item ids, or `type:Type` to highlight every item of a type (repeatable or comma-separated).
 - `--include-history` adds a Recent Activity section sourced from `pm activity` to briefs and prompts; `--history-limit` controls the entry count (default 10).
 - `--format` renders `markdown` (default), `json` for machine-readable briefs, or `slack` for Slack-formatted briefs.
-- `pm brief next --explain` adds transparent score and dependency signals for each ranked item.
 - `pm brief` emits a `Brief Insights` section when focus ids are missing, closed focus items are excluded, or active filters hide all open work.
 - `--explain` on `pm brief next` includes compact ranking evidence such as unblockability, stale age, dependency fanout, release/deadline proximity, and linked docs/files.
 - `--confidence` on `pm brief next` includes the confidence score behind each recommendation.
@@ -190,11 +192,11 @@ git branch feat/other
 ```
 
 ```bash
-pm brief diverge                                  # HEAD vs origin/HEAD (else main, else master)
-pm brief diverge main                             # explicit base
-pm brief diverge --base main --head feat/other    # neither side has to be checked out
-pm brief diverge --base main --format json        # machine-readable for agents
-pm brief diverge --base main --include-clean      # also list one-sided items individually
+demo_pm brief diverge                                  # HEAD vs origin/HEAD (else main, else master)
+demo_pm brief diverge main                             # explicit base
+demo_pm brief diverge --base main --head feat/other    # neither side has to be checked out
+demo_pm brief diverge --base main --format json        # machine-readable for agents
+demo_pm brief diverge --base main --include-clean      # also list one-sided items individually
 ```
 
 It reads each item's append-only history ledger at the merge base, the base tip
@@ -267,11 +269,11 @@ cleanly, and the create-time advisory could only see each agent's own tracker.
 The sweep ranks pairs using the same SDK similarity score as `pm create`.
 
 ```bash
-pm brief duplicates                                  # default threshold 0.6, all statuses
-pm brief duplicates --threshold 0.5                 # looser match cutoff (0..1 inclusive)
-pm brief duplicates --since 2026-07-25               # post-merge mode: only items created at/after this merge
-pm brief duplicates --status open,closed --limit 5  # filter candidates, cap pairs reported
-pm brief duplicates --format json                    # bare object, no envelope
+demo_pm brief duplicates                                  # default threshold 0.6, all statuses
+demo_pm brief duplicates --threshold 0.5                 # looser match cutoff (0..1 inclusive)
+demo_pm brief duplicates --since 2026-07-25               # post-merge mode: only items created at/after this merge
+demo_pm brief duplicates --status open,closed --limit 5  # filter candidates, cap pairs reported
+demo_pm brief duplicates --format json                    # bare object, no envelope
 ```
 
 For each pair it emits both ids, titles, statuses, types, the score rounded to
@@ -443,16 +445,16 @@ This block prepares a contract for the demo task.
 jq -n --arg task "$task" '{focus:[$task],questions:[{id:"fixture",text:"Which fixture will you use?"}],assumptions:[],requiredEvidence:[]}' > handoff.json
 ```
 
-The demo author plays both roles. In your project, send the packet ID and
-digest to the receiver, who answers using their own author.
+The demo author plays both roles. Send the packet ID and digest to a real
+receiver, who replies under their own author.
 
 ```sh
-pm brief handoff preview --input handoff.json --json
-pm brief handoff create --input handoff.json --json > packet.json
+demo_pm brief handoff preview --input handoff.json --json
+demo_pm brief handoff create --input handoff.json --json > packet.json
 packet=$(jq -er '.id' packet.json)
 jq '{digest,questions:{fixture:"I will use the public tracker fixture."},assumptions:{},evidence:{}}' packet.json > response.json
-pm brief handoff ack "$packet" --input response.json --json
-pm brief handoff show "$packet"
+demo_pm brief handoff ack "$packet" --input response.json --json
+demo_pm brief handoff show "$packet"
 ```
 
 A receiver supplies every obligation id, including evidence that is still missing:
@@ -527,16 +529,16 @@ Evidence outside those groups gets its own group. Questions and assumptions
 apply to every focus group. One changed dependency in 25 independent groups
 leaves 24 acknowledgments valid.
 
-This update gives the demo receiver a changed source to review.
+Change the demo source for the receiver.
 
 ```sh
-pm update "$task" --actual-result "Median response time fell from 90 ms to 60 ms"
+demo_pm update "$task" --actual-result "Median response time fell from 90 ms to 60 ms"
 ```
 
 ```sh
-pm brief handoff repair "$packet" --json > repair.json
+demo_pm brief handoff repair "$packet" --json > repair.json
 jq '{digest,groups:[.groups[] | {id,target,questions:{fixture:"I reviewed the updated measurement."},assumptions:{},evidence:{}}]}' repair.json > renewal.json
-pm brief handoff renew "$packet" --input renewal.json --json
+demo_pm brief handoff renew "$packet" --input renewal.json --json
 ```
 
 The delta includes changed source coordinates, current obligation text, affected
@@ -616,11 +618,11 @@ text, `observations` and `actions`. See the [complete example](https://github.co
 Use the demo measurement to support the cache decision:
 
 ```bash
-pm brief observation "$task" --json > observation.json
+demo_pm brief observation "$task" --json > observation.json
 outcomes=$(jq -c --arg task "$task" '{version:1,adopted:true,outcomes:[{id:"latency",expected:"Lower response time",observations:[{item:$task,revision,verdict:"observed"}],actions:[]}]}' observation.json)
-pm update "$decision" --field "brief_follow_through=$outcomes"
-pm brief follow-through "$decision"
-pm brief follow-through "$decision" --json --token-budget 1500
+demo_pm update "$decision" --field "brief_follow_through=$outcomes"
+demo_pm brief follow-through "$decision"
+demo_pm brief follow-through "$decision" --json --token-budget 1500
 ```
 
 An observation is an explicit `{item, revision, verdict}` judgement: `observed`
@@ -691,8 +693,8 @@ adoption; pm-review owns review judgments; pm-evidence owns source citations.
 ## Decision alternatives digest
 
 ```bash
-pm brief alternatives "$decision" "$alternative" --token-budget 4000
-pm brief alternatives "$decision" "$alternative" --json
+demo_pm brief alternatives "$decision" "$alternative" --token-budget 4000
+demo_pm brief alternatives "$decision" "$alternative" --json
 ```
 
 Select 2–32 distinct exact item IDs, including terminal items when useful. The
@@ -761,8 +763,8 @@ Render a brief for an explicit audience using native compact TOON (default) or
 JSON. This is a read-only operation and does not require git:
 
 ```bash
-pm brief disclose --audience public
-pm --json brief disclose --audience external --dry-run
+demo_pm brief disclose --audience public
+demo_pm --json brief disclose --audience external --dry-run
 ```
 
 | Audience | Permitted brief fields |
@@ -783,7 +785,7 @@ Policies can only narrow a profile. For example, `disclosure.json`:
 
 ```bash
 printf '%s\n' '{"profile":"public","exclude":["focus.*.title","next.*.title","decisionsNeeded.*.title"]}' > disclosure.json
-pm --json brief disclose --policy disclosure.json --token-budget 8000
+demo_pm --json brief disclose --policy disclosure.json --token-budget 8000
 ```
 
 Only `profile` and `exclude` are accepted. Unknown keys, audiences or field
@@ -828,9 +830,10 @@ nested error details. See the [worked example and public-tracker replay](https:/
 Ask for one intended native action and one exact item before attempting it:
 
 ```sh
-pm brief action close "$task"
-pm --json brief action close "$task" --request '{"input":{"reason":"Verified delivery"},"requiredEvidence":[{"kind":"docs","ref":"docs/results.md"}]}'
-pm brief action start-task "$task" --request '{"actor":"agent-a"}'
+demo_pm brief action close "$task"
+demo_pm --json brief action close "$task" --request '{"input":{"reason":"Verified delivery"},"requiredEvidence":[{"kind":"docs","ref":"docs/results.md"}]}'
+demo_pm brief action start-task "$task" --request '{"actor":"agent-a"}'
+unset -f demo_pm
 ```
 
 One call combines native command availability, SDK readiness and blocker
