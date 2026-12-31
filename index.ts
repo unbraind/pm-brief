@@ -1783,6 +1783,8 @@ function toItemMetadata(item: PmItem): ItemMetadata {
     tags: Array.isArray(item.tags) ? item.tags.filter((t): t is string => typeof t === "string") : [],
     created_at: item.created_at ?? new Date(0).toISOString(),
     updated_at: item.updated_at ?? item.created_at ?? new Date(0).toISOString(),
+    // The scan leaves out work that somebody holds.
+    ...(typeof item.assignee === "string" ? { assignee: item.assignee } : {}),
   };
 }
 
