@@ -19,9 +19,10 @@ let options: HandoffOptions;
 /** Continue in an empty tracker. pm reads the history of every deleted item on each list (unbraind/pm-cli#1952). */
 async function openTracker(): Promise<void> {
   const pmRoot = join(workspace, `tracker-${++trackers}`);
-  client = new PmClient({ pmRoot, author: "coverage-model", noExtensions: true });
+  const opened = new PmClient({ pmRoot, author: "coverage-model", noExtensions: true });
+  await opened.init("coverage", { defaults: true, agentGuidance: "skip", mergeFence: false });
+  client = opened;
   options = { pmRoot, client, author: "receiver", tokenBudget: 64000 };
-  await client.init("coverage", { defaults: true, agentGuidance: "skip", mergeFence: false });
 }
 const savedCeiling = process.env.GIT_CEILING_DIRECTORIES;
 before(async () => { process.env.GIT_CEILING_DIRECTORIES = dirname(workspace); await openTracker(); });
@@ -120,6 +121,8 @@ test("recorded dependency model: 500 seeded random sequences cover acknowledgmen
     let randomState = seed;
     const random = () => { randomState ^= randomState << 13; randomState ^= randomState >>> 17; randomState ^= randomState << 5; return randomState >>> 0; };
     for (let sequence = 0; sequence < testDepth(250); sequence++) {
+      // Node lets the function of a timed-out test go on; it must not take the tracker of the next test.
+      t.signal.throwIfAborted();
       if (sequence % 25 === 0) await openTracker();
       const ids: string[] = [];
       for (const label of ["focus", "blocker", "outside-evidence", "unrelated-focus"]) ids.push((await client.create({ type: "Task", title: `${label} ${seed} ${sequence}` })).item.id);
