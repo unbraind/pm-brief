@@ -5,17 +5,15 @@ to work on next, what is blocked, and which context needs updating.
 
 ## Install
 
-Install [pm](https://www.npmjs.com/package/@unbrained/pm-cli) first. The examples
-use Bash, Git, jq and mktemp. This block prepares an empty demo project.
+Install [pm](https://www.npmjs.com/package/@unbrained/pm-cli) first. In an existing
+pm project, run `pm package install npm:pm-brief --project`.
+
+The examples use Bash, Git, jq and mktemp. This block prepares the demo project.
 
 ```bash
-cd "$(mktemp -d)" && pm init demo --pm-path "$PWD/.agents/pm" --author agent-a --defaults --agent-guidance skip
-```
-
-In the initialized demo or your own pm project, install the package:
-
-```bash
-pm package install npm:pm-brief --project
+demo=$(mktemp -d) && cd "$demo" &&
+  pm init demo --pm-path "$PWD/.agents/pm" --author agent-a --defaults --agent-guidance skip &&
+  pm package install npm:pm-brief --project
 ```
 
 Use the `npm:` prefix to install from the registry. Bare names resolve local directories
