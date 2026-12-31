@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import { PmClient, acquireLock, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens, isPmCliExpectedError, readSettings } from "@unbrained/pm-cli/sdk";
+import { PmClient, acquireLock, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens, isPmCliExpectedError, readSettings, resolveAuthorIdentity } from "@unbrained/pm-cli/sdk";
 import type { ListedItem } from "@unbrained/pm-cli/sdk";
 import type { CommandHandlerContext, ExtensionApi, FlagDefinition } from "@unbrained/pm-cli/sdk/authoring";
 
@@ -184,7 +184,7 @@ function digest(value: unknown): string { return createHash("sha256").update(can
 function client(options: HandoffOptions): PmClient { return options.client ?? new PmClient({ pmRoot: options.pmRoot, author: options.author, noExtensions: true }); }
 /** Validate actor keys separately from obligation IDs so native email and harness names round-trip. */
 function actor(value: unknown): string {
-  if (typeof value !== "string" || !ACTOR.test(value)) throw new HandoffError("identity", "Invalid handoff author or receiver", "Use 1–128 ASCII letters, digits, or . _ - @ : +, starting with a letter or digit");
+  if (typeof value !== "string" || !ACTOR.test(value)) throw new HandoffError("invalid", "Invalid handoff actor key", "Use 1–128 ASCII letters, digits, or . _ - @ : +, starting with a letter or digit");
   return value;
 }
 /** Resolve the sender or receiver from the invocation, environment, or project settings. */
@@ -192,7 +192,8 @@ async function author(options: HandoffOptions): Promise<string> {
   const override = options.author?.trim() ?? (process.env.PM_AUTHOR?.trim() || undefined);
   const value = override ?? (await readSettings(options.pmRoot)).author_default.trim();
   if (!value) throw new HandoffError("identity", "This handoff command requires an author", "Set the project default author, pass --author on the CLI or author in the SDK, or set PM_AUTHOR");
-  return actor(value);
+  try { return resolveAuthorIdentity(actor(value), undefined).author; }
+  catch { throw new HandoffError("identity", "Invalid handoff author", "Use a valid pm author of 1–128 characters without credentials"); }
 }
 /** Retry only native lock contention on reads and idempotent appends; never repeat a create. */
 async function retryLocked<T>(operation: () => Promise<T>): Promise<T> {

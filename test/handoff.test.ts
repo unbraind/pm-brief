@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { acquireLock, locateItem, PmClient, readSettings, writeSettings } from "@unbrained/pm-cli/sdk";
 import { activateExtensionForTest, runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
-import extension, { acknowledgeHandoff, createHandoff, inspectHandoff, previewHandoff, parseHandoffContract, parseHandoffResponse, HandoffError } from "../index.ts";
+import extension, { acknowledgeHandoff, createHandoff, inspectHandoff, inspectHandoffRepair, previewHandoff, parseHandoffContract, parseHandoffResponse, HandoffError } from "../index.ts";
 import type { HandoffContract, HandoffOptions, HandoffPacket, HandoffRepair, HandoffResponse, HandoffStatus } from "../index.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -166,8 +166,11 @@ test("invalid JSON contracts, identity, missing items and all response obligatio
   }
   await assert.rejects(createHandoff({ ...contract, focus: ["handoff-missing"] }, options), refusal("missing"));
   await assert.rejects(createHandoff(contract, { ...options, author: "bad/path" }), refusal("identity"));
+  await assert.rejects(previewHandoff(contract, { ...options, author: "agent:placeholder@example.invalid" }), refusal("identity"));
   await assert.rejects(inspectHandoff("handoff-missing", options), refusal("missing"));
   const packet = await createHandoff(contract, options); const answers = response(packet);
+  await assert.rejects(inspectHandoff(packet.id, options, "bad/path"), refusal("invalid"));
+  await assert.rejects(inspectHandoffRepair(packet.id, options, "bad/path"), refusal("invalid"));
   await assert.rejects(acknowledgeHandoff(packet.id, { ...answers, digest: "b".repeat(64) }, options), refusal("stale"));
   const wrongs: HandoffResponse[] = [{ ...answers, questions: {} }, { ...answers, assumptions: {} }, { ...answers, evidence: {} }, { ...answers, questions: { extra: "answer" } }];
   for (const wrong of wrongs) await assert.rejects(acknowledgeHandoff(packet.id, wrong, options), refusal("responses"));

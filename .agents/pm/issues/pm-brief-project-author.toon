@@ -6,13 +6,14 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-31T12:14:49.401Z"
-updated_at: "2026-12-31T12:39:31.103Z"
+updated_at: "2026-12-31T12:48:01.422Z"
 author: codex-agent
-comments[4]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-31T12:16:04.712Z",codex-agent,"One shared resolver serves preview, create, ack, default repair receiver, and renew. Preserve explicit receiver selection and the typed refusal when no author is configured. Check native attribution with a real non-Git project."
   "2026-12-31T12:24:02.614Z",codex-agent,"The focused installed-host test passed all five operations in a non-Git project, including flag over environment and environment over project precedence. Rebuilding the original handoff implementation with the new test in a disposable copy failed on the first preview with handoff_identity. The existing refusal still applies when neither invocation, environment, nor project supplies an author. Other author inputs in this package are activity filters or the explicit intended actor of an action preview."
   "2026-12-31T12:26:00.904Z",codex-agent,The existing missing-author test fixture had an SDK-initialized project default. It now clears that default for the identity-refusal assertion and restores it afterward. The installed-host regression still fails with the original implementation and passes with the fix.
   "2026-12-31T12:39:23.813Z",codex-agent,The review follow-up covers blank PM_AUTHOR and generated email or harness identities across validation and stored receipts. The focused suite passed 18 tests. A separate provenance item records that native history currently labels the explicitly bound author asserted even when the package resolved it from project settings.
+  "2026-12-31T12:47:53.396Z",codex-agent,"The follow-up review identified two boundary cases. Preview now calls native SDK author validation before any handoff write, and invalid explicit receiver filters keep handoff_invalid for CLI and SDK callers. The regression checks both."
 files[2]{path,scope}:
   handoff.ts,project
   test/handoff.test.ts,project
