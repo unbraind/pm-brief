@@ -2,12 +2,17 @@ id: pm-brief-project-author
 title: Resolve the project default author for handoff commands
 description: "Handoff preview, create, ack, repair, and renew should resolve an explicit author, then PM_AUTHOR, then the active tracker author_default."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-31T12:14:49.401Z"
-updated_at: "2026-12-31T12:48:01.422Z"
+updated_at: "2026-12-31T13:26:21.446Z"
+closed_at: "2026-12-31T13:26:21.417Z"
+completed_at: "2026-12-31T13:26:21.417Z"
 author: codex-agent
+resolution: author() in handoff.ts reads author_default through the SDK and accepts native email and harness names.
+expected_result: "Handoffs work in a project made with pm init --author, without PM_AUTHOR."
+actual_result: "18 handoff tests pass, and the README creates, reads and acknowledges a handoff without PM_AUTHOR."
 comments[5]{created_at,author,text}:
   "2026-12-31T12:16:04.712Z",codex-agent,"One shared resolver serves preview, create, ack, default repair receiver, and renew. Preserve explicit receiver selection and the typed refusal when no author is configured. Check native attribution with a real non-Git project."
   "2026-12-31T12:24:02.614Z",codex-agent,"The focused installed-host test passed all five operations in a non-Git project, including flag over environment and environment over project precedence. Rebuilding the original handoff implementation with the new test in a disposable copy failed on the first preview with handoff_identity. The existing refusal still applies when neither invocation, environment, nor project supplies an author. Other author inputs in this package are activity filters or the explicit intended actor of an action preview."
@@ -21,4 +26,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 node --test --test-concurrency=2 --test-name-pattern='the project author' test/handoff.test.ts,project,codex-agent,"2026-12-31T12:20:21.788Z",local_mutation,docs/readme-walk
 docs[1]{path,scope}:
   README.md,project
+close_reason: Handoff commands use the default author of the project when neither an option nor PM_AUTHOR names one.
 body: ""
