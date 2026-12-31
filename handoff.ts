@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import { PmClient, acquireLock, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens, isPmCliExpectedError } from "@unbrained/pm-cli/sdk";
+import { PmClient, acquireLock, certifyCompleteListResult, createPmCliExpectedError, estimatePmOutputTokens, isPmCliExpectedError, readSettings } from "@unbrained/pm-cli/sdk";
 import type { ListedItem } from "@unbrained/pm-cli/sdk";
 import type { CommandHandlerContext, ExtensionApi, FlagDefinition } from "@unbrained/pm-cli/sdk/authoring";
 
@@ -181,10 +181,10 @@ function canonical(value: unknown): string {
 function digest(value: unknown): string { return createHash("sha256").update(canonical(value)).digest("hex"); }
 /** Reuse the active host dispatcher when supplied; otherwise use the installed SDK in process. */
 function client(options: HandoffOptions): PmClient { return options.client ?? new PmClient({ pmRoot: options.pmRoot, author: options.author, noExtensions: true }); }
-/** Require explicit receiver/sender attribution rather than inventing an agent identity. */
-function author(options: HandoffOptions): string {
-  const value = options.author ?? process.env.PM_AUTHOR;
-  if (!value?.trim()) throw new HandoffError("identity", "Handoff mutations require an author", "Set PM_AUTHOR or supply author in the SDK options");
+/** Resolve the sender or receiver from the invocation, environment, or project settings. */
+async function author(options: HandoffOptions): Promise<string> {
+  const value = options.author ?? process.env.PM_AUTHOR ?? (await readSettings(options.pmRoot)).author_default;
+  if (!value?.trim()) throw new HandoffError("identity", "This handoff command requires an author", "Set the project default author, pass --author on the CLI or author in the SDK, or set PM_AUTHOR");
   return key(value);
 }
 /** Retry only native lock contention on reads and idempotent appends; never repeat a create. */
@@ -246,7 +246,7 @@ function requireFocus(contract: HandoffContract, items: ListedItem[]): void {
 }
 /** Generate a bounded packet from a certified tracker read without creating records or invoking git. */
 export async function previewHandoff(input: HandoffContract, options: HandoffOptions): Promise<HandoffPacket> {
-  const contract = parseHandoffContract(input); const sender = author(options); const items = await corpus(options);
+  const contract = parseHandoffContract(input); const sender = await author(options); const items = await corpus(options);
   requireFocus(contract, items);
   const document: HandoffDocument = { protocol: PROTOCOL, sender, createdAt: new Date().toISOString(), ...contract, items: revisions(contract, items) };
   return bounded({ id: "preview", digest: digest(document), contract: document, missingEvidence: missingEvidence(contract, items), estimatedTokenCeiling: 0 }, options);
@@ -320,7 +320,7 @@ function handoffStatus(id: string, items: ListedItem[], options: HandoffOptions,
 }
 /** Append an idempotent receiver receipt under the native comment lock; concurrent receivers never overwrite. */
 export async function acknowledgeHandoff(id: string, input: HandoffResponse, options: HandoffOptions): Promise<HandoffStatus> {
-  const receiver = author(options); const response = parseHandoffResponse(input);
+  const receiver = await author(options); const response = parseHandoffResponse(input);
   const items = await corpus(options);
   const before = handoffStatus(id, items, options, receiver);
   if (response.digest !== before.packet.digest || before.staleItems.length > 0) throw new HandoffError("stale", "The handoff no longer matches the receiver's snapshot", "Create and read a fresh packet, then respond against its digest and current blocker revisions");
@@ -497,12 +497,13 @@ function repairSnapshot(id: string, items: ListedItem[], options: HandoffOptions
   return { repair: bounded(repair, options), current };
 }
 /** Read a receiver-specific repair delta without writing or repeating unaffected obligations. */
-export async function inspectHandoffRepair(id: string, options: HandoffOptions, receiver = author(options)): Promise<HandoffRepair> {
-  return repairSnapshot(key(id, Infinity), await corpus(options), options, key(receiver)).repair;
+export async function inspectHandoffRepair(id: string, options: HandoffOptions, receiver?: string): Promise<HandoffRepair> {
+  const recipient = receiver === undefined ? await author(options) : key(receiver);
+  return repairSnapshot(key(id, Infinity), await corpus(options), options, recipient).repair;
 }
 /** Serialize renewal planning through verification and let native ifAbsent perform the atomic append. */
 export async function renewHandoff(id: string, input: HandoffRenewal, options: HandoffOptions): Promise<HandoffRepair> {
-  key(id, Infinity); const receiver = author(options); const renewal = parseHandoffRenewal(input);
+  key(id, Infinity); const receiver = await author(options); const renewal = parseHandoffRenewal(input);
   let release: () => Promise<void>;
   try { release = await acquireLock(options.pmRoot, `brief-renew-${digest(id)}`, 300, receiver, false, true, 1000); }
   catch { throw new HandoffError("tracker", "Another receiver renewal holds the tracker lease", "Retry after the current writer finishes; inspect pm health if lease contention persists"); }
@@ -569,7 +570,7 @@ export function registerHandoffCommands(api: ExtensionApi): void {
       async run(ctx) {
         try {
           const options = commandOptions(ctx);
-          if (action === "repair") return await inspectHandoffRepair(key(ctx.args[0], Infinity), options, ctx.options.receiver === undefined ? author(options) : key(ctx.options.receiver));
+          if (action === "repair") return await inspectHandoffRepair(key(ctx.args[0], Infinity), options, ctx.options.receiver === undefined ? undefined : key(ctx.options.receiver));
           if (action === "renew") return await renewHandoff(key(ctx.args[0], Infinity), parseHandoffRenewal(await inputFile(ctx.options.input)), options);
           if (action === "preview") return await previewHandoff(parseHandoffContract(await inputFile(ctx.options.input)), options);
           if (action === "create") return await createHandoff(parseHandoffContract(await inputFile(ctx.options.input)), options);

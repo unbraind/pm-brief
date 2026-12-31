@@ -1,0 +1,20 @@
+id: pm-brief-readme-walk
+title: Make the npm README runnable end to end
+description: "Run the published README in an empty project, repair the examples, and verify the edited walkthrough with a packed build."
+type: Issue
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-31T12:14:46.062Z"
+updated_at: "2026-12-31T12:26:13.279Z"
+author: codex-agent
+comments[2]{created_at,author,text}:
+  "2026-12-31T12:16:02.093Z",codex-agent,"The current published walk fails 18 commands across 8 of 10 blocks. Supply real items, Git refs and JSON inputs. Exercise the same project from install through handoff, decisions, disclosure and action previews."
+  "2026-12-31T12:25:54.424Z",codex-agent,"Published pm-brief and pm CLI 2026.12.31: 18 failures in 8 of 10 blocks. The run brief recorded 20 failures. The edited README completed all 16 blocks with zero failures using the archive from npm pack --ignore-scripts and a copy of the companion walk with no PM_AUTHOR. The demo uses top-level IDs from pm create --json, a Git baseline, and its own handoff, observation and disclosure JSON."
+files[1]{path,scope}:
+  README.md,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm pack --dry-run --ignore-scripts,project,codex-agent,"2026-12-31T12:20:14.363Z",local_mutation,docs/readme-walk
+docs[1]{path,scope}:
+  README.md,project
+body: ""
