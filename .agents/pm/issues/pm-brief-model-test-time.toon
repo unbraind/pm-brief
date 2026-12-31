@@ -1,0 +1,20 @@
+id: pm-brief-model-test-time
+title: The model test of recorded coverage exceeds its limit with pm 2026.12.30
+description: "pm 2026.12.30 reads the history of every deleted item on each complete list (unbraind/pm-cli#1952). The model test deletes thousands of items in one tracker and lists after every step. In CI Deep it went from 3 to 6 minutes to 28 minutes on Node 26 and over its limit of 45 minutes on Node 22. The release check runs it with a limit of 15 minutes, so releases would stop."
+type: Issue
+status: closed
+priority: 1
+tags[2]: release,tests
+created_at: "2026-12-31T00:04:48.690Z"
+updated_at: "2026-12-31T00:04:52.976Z"
+closed_at: "2026-12-31T00:04:52.961Z"
+completed_at: "2026-12-31T00:04:52.961Z"
+author: claude-orchestrator
+acceptance_criteria: "The test runs the same seeds, sequences and checks and takes about as long as before in CI Deep."
+resolution: "The test opens a fresh tracker every 25 sequences; seeds, sequences and checks are the same."
+expected_result: The deep run takes about as long as before pm 2026.12.30.
+actual_result: Short run passes with the same operation counts for both seeds; the deep run is started on the branch of the pull request.
+files[1]{path,scope}:
+  test/handoff-coverage.test.ts,project
+close_reason: "The model test continues in an empty tracker every 25 sequences, so few deleted items gather in one tracker."
+body: ""
