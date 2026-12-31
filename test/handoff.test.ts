@@ -218,11 +218,11 @@ test("the project author attributes handoff writes and selects the repair receiv
   const settings = await readSettings(pmRoot);
   await writeSettings(pmRoot, { ...settings, author_default: "project-agent" });
   /** Run a handoff command with no environment override unless one is supplied. */
-  const handoff = <T>(args: string[], author: string | null = null): T => {
+  function handoff<T>(args: string[], author: string | null = null): T {
     const result = run(["--json", "brief", "handoff", ...args, "--token-budget", "16000"], author);
     assert.equal(result.status, 0, result.stderr + result.stdout);
     return JSON.parse(result.stdout) as T;
-  };
+  }
   try {
     const item = (await client.create({ title: "Verify project default attribution", type: "Task" })).item.id;
     const input = join(workspace, "default-author.json");
