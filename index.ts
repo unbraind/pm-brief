@@ -21,6 +21,7 @@ import { defineExtension } from "@unbrained/pm-cli/sdk/authoring";
 import type { ExtensionApi, FlagDefinition, ServiceOverrideContext } from "@unbrained/pm-cli/sdk/authoring";
 import type { CommandHandlerContext, SimilarItemMatch, ItemMetadata } from "@unbrained/pm-cli/sdk";
 import {
+  analyzeDuplicateItems,
   findDuplicateClusters,
   scanStaleInProgressItems,
   scanStorageIntegrity,
@@ -1821,6 +1822,15 @@ export async function collectGovernanceSignals(
   items: readonly PmItem[],
   options: GovernanceScanOptions = {},
 ): Promise<GovernanceSummary> {
+  return collectGovernance(items, options);
+}
+
+/** Reuse certified items for duplicate analysis while retaining independent storage checks. */
+async function collectGovernance(
+  items: readonly PmItem[],
+  options: GovernanceScanOptions,
+  duplicateItems?: readonly ItemMetadata[],
+): Promise<GovernanceSummary> {
   const pmRoot = options.pmRoot ?? ".agents/pm";
   const threshold = options.threshold ?? GOVERNANCE_DUPLICATE_THRESHOLD;
   const staleHours = options.staleHours ?? GOVERNANCE_STALE_HOURS;
@@ -1830,7 +1840,7 @@ export async function collectGovernanceSignals(
   const parsedItemIds = new Set(items.map((item) => item.id));
   const itemsById = new Map(items.map((item) => [item.id, item]));
   const [duplicateResult, staleResult, storageResult] = await Promise.allSettled([
-    findClusters(pmRoot, threshold),
+    findClusters(pmRoot, threshold, duplicateItems),
     scanStaleInProgressItems(pmRoot, metadata, {
       threshold_hours: staleHours,
       now: new Date(generatedAt),
@@ -1898,18 +1908,31 @@ function reasonOf(error: unknown): string {
  *
  * @returns The clusters, and what was left out.
  */
-async function findClusters(pmRoot: string, threshold: number): Promise<{ clusters: DuplicateCluster[]; leftOut: string[] }> {
+async function findClusters(
+  pmRoot: string,
+  threshold: number,
+  items?: readonly ItemMetadata[],
+): Promise<{ clusters: DuplicateCluster[]; leftOut: string[] }> {
   const leftOut: string[] = [];
-  let options: Parameters<typeof findDuplicateClusters>[0] = { pmRoot, threshold, limit: MAX_CLUSTERS };
-  let result: Awaited<ReturnType<typeof findDuplicateClusters>>;
+  const options = { threshold, limit: MAX_CLUSTERS };
+  const own = items === undefined ? undefined : await itemsOfOwnTypes(pmRoot, items);
+  /** Run the same SDK analysis against certified metadata or the legacy catalog read. */
+  const read = (statuses?: readonly string[]) => {
+    if (own === undefined) {
+      return findDuplicateClusters({ pmRoot, ...options, ...(statuses === undefined ? {} : { statuses }) });
+    }
+    const included = statuses === undefined ? undefined : new Set(statuses);
+    return analyzeDuplicateItems(included === undefined ? own : own.filter((item) => included.has(item.status)), options);
+  };
+  let result: Pick<Awaited<ReturnType<typeof findDuplicateClusters>>, "clusters" | "count">;
   try {
-    result = await findDuplicateClusters(options);
+    result = await read();
   } catch (error) {
     if (!isTooManyPairs(error)) throw error;
     const registry = resolveRuntimeStatusRegistry((await readSettings(pmRoot)).schema);
-    options = { ...options, statuses: registry.definitions.map(({ id }) => id).filter((status) => !statusIsTerminal(status, registry)) };
+    const statuses = registry.definitions.map(({ id }) => id).filter((status) => !statusIsTerminal(status, registry));
     leftOut.push("duplicates of finished items (too many items for one search)");
-    result = await findDuplicateClusters(options);
+    result = await read(statuses);
   }
   if (result.count >= MAX_CLUSTERS) leftOut.push(`duplicates after the first ${MAX_CLUSTERS} clusters, if there are more`);
   return { clusters: result.clusters, leftOut };
@@ -2695,8 +2718,14 @@ function hostClient(ctx: CommandHandlerContext): PmClient {
   return ctx.sdk?.client ?? new PmClient({ pmRoot: ctx.pm_root });
 }
 
+/** The items that pm's own duplicate search would read: those of types that the tracker defines, not an extension. */
+async function itemsOfOwnTypes(pmRoot: string, items: readonly ItemMetadata[]): Promise<ItemMetadata[]> {
+  const folders = resolveItemTypeRegistry(await readSettings(pmRoot)).type_to_folder;
+  return items.filter((item) => Object.hasOwn(folders, item.type));
+}
+
 /** Read every item in this process. The SDK proves that the list is complete. */
-async function readWorkspaceItems(ctx: CommandHandlerContext): Promise<PmItem[]> {
+async function readWorkspaceItems(ctx: CommandHandlerContext): Promise<ItemMetadata[]> {
   return certifyCompleteListResult(await hostClient(ctx).listAllComplete({ includeBody: true })).items;
 }
 
@@ -5032,12 +5061,12 @@ async function buildCommandBrief(ctx: CommandHandlerContext, options: Record<str
   // concurrently with no dependency on the brief's ranking, so they do not
   // block the build — but they are awaited here so the JSON/text output is
   // complete in one pass.
-  const governance = skipGovernance ? undefined : await collectGovernanceSignals(items, {
+  const governance = skipGovernance ? undefined : await collectGovernance(items, {
     threshold: parseDuplicateThreshold(readString(options, "governance-threshold"), 0.6),
     staleHours: readNonNegativeInt(options, ["stale-hours", "staleHours"], 72),
     generatedAt,
     pmRoot: ctx.pm_root,
-  });
+  }, items);
   // Pending merge-decision receipts are always surfaced (never skippable): a
   // pending receipt means a peer's edit was silently discarded and the agent's
   // context is compromised, which is never safe to hide. `pm validate` reports

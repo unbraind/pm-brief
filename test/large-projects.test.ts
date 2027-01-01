@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import fsPromises, { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { PmClient, createExtensionCommandSdk, scanMutationSecrets } from "@unbrained/pm-cli/sdk";
@@ -33,6 +33,22 @@ async function runBrief(pmRoot: string, command: string, options: Record<string,
   const { result } = await runRegisteredCommandForTest(commands, { command, options, pmRoot });
   return (result as { output: string }).output;
 }
+
+test("brief governance reuses its certified items for duplicate analysis and fallback", async t => {
+  const { pmRoot } = await fillWorkspace(t, 1_500, index => index < 2 ? "Repair the watering can" : `Plant row number ${index}`, index => index >= 2);
+  const { commands } = await activateBrief();
+  const directories = t.mock.method(fsPromises, "readdir");
+  const { result } = await runRegisteredCommandForTest(commands, {
+    command: "brief", options: { format: "json", dependencyOrder: true }, pmRoot,
+    sdk: createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot })),
+  });
+  const brief = JSON.parse((result as { output: string }).output) as ReturnType<typeof buildBrief>;
+  assert.equal(brief.workspace.itemCount, 1_501);
+  assert.equal(brief.governance?.duplicateClustersTotal, 1);
+  assert.deepEqual(brief.governance?.notChecked, ["duplicates of finished items (too many items for one search)"]);
+  const taskReads = directories.mock.calls.filter(({ arguments: [path] }) => path === join(pmRoot, "tasks"));
+  assert.equal(taskReads.length, 2);
+});
 
 test("a cluster with many members names the oldest five and says how many are left", async (t) => {
   const { pmRoot, client } = await fillWorkspace(t, 8, () => "Water the plants", () => false);
