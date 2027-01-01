@@ -1,12 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2027.1.1 - 2027-01-01
 
 ### Fixed
 
 - Resolve the project default author for handoff commands ([pm-brief-project-author](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-project-author.toon))
 - Make the npm README runnable end to end ([pm-brief-readme-walk](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-readme-walk.toon))
 - Enforce genuine 100/100/100/100 source coverage in the release gate ([pm-brief-gtiy](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-gtiy.toon))
+
+### Dependencies
+
+- Bump jscpd ([#346](https://github.com/unbraind/pm-brief/pull/346))
 
 ## 2026.12.31 - 2026-12-31
 
