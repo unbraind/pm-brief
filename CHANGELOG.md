@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump minimatch from 11.0.12 to 11.0.33 ([#348](https://github.com/unbraind/pm-brief/pull/348))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Fixed

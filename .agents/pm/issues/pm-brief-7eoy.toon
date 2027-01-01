@@ -1,0 +1,25 @@
+id: pm-brief-7eoy
+title: Reuse certified item metadata for brief governance
+description: "Follow up the shipped SDK migration by profiling governance, ordering and history rendering on a disposable large tracker."
+type: Issue
+status: in_progress
+priority: 2
+tags: []
+created_at: "2027-01-01T17:52:38.836Z"
+updated_at: "2027-01-01T18:19:16.156Z"
+author: codex-agent
+acceptance_criteria: Keep both budgets and all six listed command outputs byte-identical on fixed-clock large and small trackers. Reuse certified items for duplicate analysis while retaining storage integrity checks and the established catalog for extension-defined item types. Guard the extra catalog read with real SDK call counts.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-brief-large-projects,related,"2027-01-01T17:52:46.446Z",codex-agent,"cli:update:dep",detected
+comments[3]{created_at,author,text}:
+  "2027-01-01T17:52:49.806Z",codex-agent,"The previous large-project item records the shipped SDK migration. Measure the remaining governance and query cost while retaining duplicate-check disclosures, storage checks, secret findings and ranking semantics."
+  "2027-01-01T18:00:32.350Z",codex-agent,The warm CPU profile attributes about eight sampled seconds to duplicate analysis rebuilding the metadata catalog after the command already certified a complete item list. A separate storage scan accounts for about eight sampled seconds and remains required for integrity findings. Use the same SDK duplicate analyzer on certified items when its type catalog agrees with the existing query.
+  "2027-01-01T18:19:14.633Z",codex-agent,"All twelve fixed-clock command and budget pairs match byte for byte on both trackers. The 1,501-item SDK regression observes two task-directory reads and fails on main with three. All 267 linked tests and package gates passed. Large default runs take 16.34 to 41.19 seconds on the branch. Native storage integrity alone took 12.37 seconds and native compact activity took 10.38 seconds. Verified the packed tarball in a fresh project."
+files[2]{path,scope}:
+  index.ts,project
+  test/large-projects.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "npm run build && npm run build:test && node --test --experimental-test-coverage --test-coverage-include=index.ts test/brief.test.ts test/large-projects.test.ts",project,codex-agent,"2027-01-01T18:00:42.576Z",local_mutation,fix/large-trackers
+docs[1]{path,scope}:
+  README.md,project
+body: ""
