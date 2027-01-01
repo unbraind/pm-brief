@@ -2717,6 +2717,12 @@ function hostClient(ctx: CommandHandlerContext): PmClient {
   return ctx.sdk?.client ?? new PmClient({ pmRoot: ctx.pm_root });
 }
 
+/** The items that pm's own duplicate search would read: those of types that the tracker defines, not an extension. */
+async function itemsOfOwnTypes(pmRoot: string, items: readonly ItemMetadata[]): Promise<ItemMetadata[]> {
+  const folders = resolveItemTypeRegistry(await readSettings(pmRoot)).type_to_folder;
+  return items.filter((item) => Object.hasOwn(folders, item.type));
+}
+
 /** Read every item in this process. The SDK proves that the list is complete. */
 async function readWorkspaceItems(ctx: CommandHandlerContext): Promise<ItemMetadata[]> {
   return certifyCompleteListResult(await hostClient(ctx).listAllComplete({ includeBody: true })).items;
@@ -5054,15 +5060,12 @@ async function buildCommandBrief(ctx: CommandHandlerContext, options: Record<str
   // concurrently with no dependency on the brief's ranking, so they do not
   // block the build — but they are awaited here so the JSON/text output is
   // complete in one pass.
-  // The filesystem duplicate query uses tracker-defined types. Reuse the list
-  // only when the host supplied its client and registered no extension types.
-  const duplicateItems = ctx.sdk?.client && (getActiveExtensionRegistrations()?.item_types.length ?? 0) === 0 ? items : undefined;
   const governance = skipGovernance ? undefined : await collectGovernance(items, {
     threshold: parseDuplicateThreshold(readString(options, "governance-threshold"), 0.6),
     staleHours: readNonNegativeInt(options, ["stale-hours", "staleHours"], 72),
     generatedAt,
     pmRoot: ctx.pm_root,
-  }, duplicateItems);
+  }, await itemsOfOwnTypes(ctx.pm_root, items));
   // Pending merge-decision receipts are always surfaced (never skippable): a
   // pending receipt means a peer's edit was silently discarded and the agent's
   // context is compromised, which is never safe to hide. `pm validate` reports

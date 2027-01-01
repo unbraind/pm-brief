@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Reuse certified item metadata for brief governance ([pm-brief-7eoy](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/issues/pm-brief-7eoy.toon))
+
 ### Dependencies
 
 - Bump minimatch from 11.0.12 to 11.0.33 ([#348](https://github.com/unbraind/pm-brief/pull/348))

@@ -2,13 +2,18 @@ id: pm-brief-7eoy
 title: Reuse certified item metadata for brief governance
 description: "Follow up the shipped SDK migration by profiling governance, ordering and history rendering on a disposable large tracker."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags: []
 created_at: "2027-01-01T17:52:38.836Z"
-updated_at: "2027-01-01T18:19:16.156Z"
+updated_at: "2027-01-01T18:46:12.020Z"
+closed_at: "2027-01-01T18:46:12.002Z"
+completed_at: "2027-01-01T18:46:12.002Z"
 author: codex-agent
 acceptance_criteria: Keep both budgets and all six listed command outputs byte-identical on fixed-clock large and small trackers. Reuse certified items for duplicate analysis while retaining storage integrity checks and the established catalog for extension-defined item types. Guard the extra catalog read with real SDK call counts.
+resolution: "The brief passes its certified items to the duplicate analysis of the SDK instead of reading the catalog again. Items of types that only an extension defines stay out, like in the search of pm."
+expected_result: One catalog read less for each brief.
+actual_result: "Two reads of the task folder instead of three for 1,501 items. Verification and the storage check of pm are the rest of the time."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-brief-large-projects,related,"2027-01-01T17:52:46.446Z",codex-agent,"cli:update:dep",detected
 comments[3]{created_at,author,text}:
@@ -22,4 +27,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "npm run build && npm run build:test && node --test --experimental-test-coverage --test-coverage-include=index.ts test/brief.test.ts test/large-projects.test.ts",project,codex-agent,"2027-01-01T18:00:42.576Z",local_mutation,fix/large-trackers
 docs[1]{path,scope}:
   README.md,project
+close_reason: "The output is the same byte for byte for 12 command and budget pairs on the large and on a small tracker, and a brief needs about 4 to 6 CPU seconds less with 3,688 items. A test counts the directory reads and fails on main."
 body: ""
