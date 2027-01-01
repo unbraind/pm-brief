@@ -1915,13 +1915,14 @@ async function findClusters(
 ): Promise<{ clusters: DuplicateCluster[]; leftOut: string[] }> {
   const leftOut: string[] = [];
   const options = { threshold, limit: MAX_CLUSTERS };
+  const own = items === undefined ? undefined : await itemsOfOwnTypes(pmRoot, items);
   /** Run the same SDK analysis against certified metadata or the legacy catalog read. */
   const read = (statuses?: readonly string[]) => {
-    if (items === undefined) {
+    if (own === undefined) {
       return findDuplicateClusters({ pmRoot, ...options, ...(statuses === undefined ? {} : { statuses }) });
     }
     const included = statuses === undefined ? undefined : new Set(statuses);
-    return analyzeDuplicateItems(included === undefined ? items : items.filter((item) => included.has(item.status)), options);
+    return analyzeDuplicateItems(included === undefined ? own : own.filter((item) => included.has(item.status)), options);
   };
   let result: Pick<Awaited<ReturnType<typeof findDuplicateClusters>>, "clusters" | "count">;
   try {
@@ -5065,7 +5066,7 @@ async function buildCommandBrief(ctx: CommandHandlerContext, options: Record<str
     staleHours: readNonNegativeInt(options, ["stale-hours", "staleHours"], 72),
     generatedAt,
     pmRoot: ctx.pm_root,
-  }, await itemsOfOwnTypes(ctx.pm_root, items));
+  }, items);
   // Pending merge-decision receipts are always surfaced (never skippable): a
   // pending receipt means a peer's edit was silently discarded and the agent's
   // context is compromised, which is never safe to hide. `pm validate` reports
