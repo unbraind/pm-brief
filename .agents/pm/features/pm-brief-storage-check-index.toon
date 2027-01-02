@@ -1,0 +1,23 @@
+id: pm-brief-storage-check-index
+title: A brief of a large tracker checks the item files without decoding each of them again
+description: "The brief checks the files of the tracker with scanStorageIntegrity. Since pm 2027.1.2 that check skips files that the index has read from the same bytes, but only when it gets the same item types and fields as the listing. The brief left out the types of installed packages, so each file was decoded again: 6 of 13 CPU seconds with 3,700 items."
+type: Feature
+status: closed
+priority: 2
+tags[1]: performance
+created_at: "2027-01-02T08:28:57.345Z"
+updated_at: "2027-01-02T08:56:47.509Z"
+closed_at: "2027-01-02T08:29:02.489Z"
+completed_at: "2027-01-02T08:29:02.489Z"
+author: claude-orchestrator
+acceptance_criteria: The check gets the types and fields of the listing. The brief is the same. A damaged file of an installed type is still found.
+resolution: "The check gets the item types of the installed packages too, as the listing does."
+expected_result: No file whose bytes the index has read is decoded again.
+actual_result: 9.5 instead of 13.5 CPU seconds.
+files[2]{path,scope}:
+  index.ts,project
+  test/large-projects.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern='type comes from another package' test/large-projects.test.ts,project,claude-orchestrator,"2027-01-02T08:29:01.404Z",local_mutation,perf/brief-reads
+close_reason: "In a copy of the public tracker of pm with 3,700 items and five installed packages, pm brief takes 9.5 CPU seconds with pm 2027.1.2. Before, it took 13.5. The brief is the same. A damaged file of an installed type is found, as before."
+body: ""

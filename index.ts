@@ -1847,13 +1847,15 @@ async function collectGovernance(
     }),
     (async (): Promise<GovernanceStorageFinding[]> => {
       const settings = await readSettings(pmRoot);
-      const typeRegistry = resolveItemTypeRegistry(settings);
+      const registrations = getActiveExtensionRegistrations();
+      const typeRegistry = resolveItemTypeRegistry(settings, registrations);
       return toGovernanceStorageFindings(
         // The scan reads each file by the schema of the project. Without it, a status or a field of the project's own
-        // makes a sound file look unreadable.
+        // makes a sound file look unreadable. With the types and fields of a listing, files that its index has read are
+        // not decoded again.
         await scanStorageIntegrity(pmRoot, parsedItemIds, typeRegistry.type_to_folder, {
           schema: settings.schema,
-          extensionFieldNames: collectRegisteredItemFieldNames(getActiveExtensionRegistrations()),
+          extensionFieldNames: collectRegisteredItemFieldNames(registrations),
         }),
       );
     })(),

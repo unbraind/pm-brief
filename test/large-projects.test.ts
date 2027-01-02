@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fsPromises, { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { PmClient, createExtensionCommandSdk, scanMutationSecrets } from "@unbrained/pm-cli/sdk";
+import { PmClient, createExtensionCommandSdk, listAllComplete, runWithActiveExtensions, scanMutationSecrets } from "@unbrained/pm-cli/sdk";
 import { runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
 import {
   buildBrief, collectGovernanceSignals, findItemSecrets, governanceIsEmpty, renderAgentPrompt, renderMarkdownBrief, renderMarkdownGovernance,
@@ -176,6 +176,13 @@ test("the brief keeps items whose type comes from another package", async (t) =>
   assert.equal(action.refusals.some(row => row.capability === "type-options"), false);
   const governance = JSON.parse(run("brief", "governance", "--format", "json")) as { storageFindings: Array<{ kind: string; id: string }>; notChecked?: string[] };
   assert.deepEqual([governance.storageFindings, governance.notChecked], [[], undefined], "a sound item of a package type is no storage finding");
+  // A damaged one is.
+  const { items } = await runWithActiveExtensions({ path: pmRoot }, () => listAllComplete({ includeBody: true }, { pmRoot }));
+  const file = join(pmRoot, "plants", `${id}.toon`), sound = await readFile(file, "utf8");
+  await writeFile(file, "id: [broken");
+  const damaged = await runWithActiveExtensions({ path: pmRoot }, () => collectGovernanceSignals(items, { pmRoot }));
+  assert.deepEqual(damaged.storageFindings.map(({ kind, id: item }) => [kind, item]), [["unreadable_item_file", id]]);
+  await writeFile(file, sound);
   // Without a client from the host, the package finds the type on its own.
   assert.match(await runBrief(pmRoot, "brief next", { format: "json" }), new RegExp(id));
 });
