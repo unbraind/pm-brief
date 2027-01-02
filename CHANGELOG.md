@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A brief of a large tracker checks the item files without decoding each of them again ([pm-brief-storage-check-index](https://github.com/unbraind/pm-brief/blob/main/.agents/pm/features/pm-brief-storage-check-index.toon))
+
 ## 2027.1.2 - 2027-01-02
 
 ### Fixed
